@@ -1038,6 +1038,16 @@ export const translations = {
     en: '{name} missed a check-in',
     bn: '{name} চেক-ইন মিস করেছেন',
   },
+  // Quiet banner for an alert resolved before the guardian opened the app.
+  resolvedSosBanner: {
+    en: '{name} sent an SOS at {sentAt} — resolved at {resolvedAt}',
+    bn: '{name} {sentAt}-এ একটি SOS পাঠিয়েছিলেন — {resolvedAt}-এ সমাধান হয়েছে',
+  },
+  resolvedMissedCheckinBanner: {
+    en: '{name} missed a check-in at {sentAt} — resolved at {resolvedAt}',
+    bn: '{name} {sentAt}-এ চেক-ইন মিস করেছিলেন — {resolvedAt}-এ সমাধান হয়েছে',
+  },
+  dismissResolvedAlertBanner: { en: 'Dismiss', bn: 'বন্ধ করুন' },
 
   // --- Guardian: live location sharing ---
   // Only shown while a linked person is actively sharing. A card

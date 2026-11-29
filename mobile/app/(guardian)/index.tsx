@@ -1,3 +1,4 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import { useAudioPlayer } from 'expo-audio';
 import { useRouter } from 'expo-router';
@@ -5,6 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
+  AppState,
   FlatList,
   Pressable,
   StyleSheet,
@@ -17,6 +19,7 @@ import GuardianLiveSharing from '@/components/GuardianLiveSharing';
 import LocationToggleCard, { type LocationToggleNotice } from '@/components/LocationToggleCard';
 import OnboardingScreen from '@/components/OnboardingScreen';
 import Avatar from '@/components/ui/Avatar';
+import Banner from '@/components/ui/Banner';
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
 import IconTile from '@/components/ui/IconTile';
@@ -26,6 +29,11 @@ import SettingsLoadNotice from '@/components/ui/SettingsLoadNotice';
 import ThemedText from '@/components/ui/Text';
 import { useAuth } from '@/lib/auth-context';
 import { useLanguage } from '@/lib/language-context';
+import {
+  createDismissedBannerStore,
+  isRecentlyResolved,
+  recentlyResolvedCutoff,
+} from '@/lib/resolved-alert-banners';
 import { supabase } from '@/lib/supabase';
 import type { TranslationKey } from '@/lib/translations';
 import { useGuardianLinkRevoked } from '@/lib/use-guardian-link-revoked';
@@ -64,15 +72,33 @@ type ActiveAlert = {
   trigger_type: string;
 };
 
+// Raised and resolved while this guardian wasn't looking (app closed,
+// socket dropped). Shown as a quiet banner, never as an alarm.
+type ResolvedAlert = {
+  id: string;
+  user_id: string;
+  full_name: string;
+  created_at: string;
+  resolved_at: string;
+  trigger_type: string;
+};
+
 type AlertsChangeRow = {
   id: string;
   user_id: string;
   status: string;
   created_at: string;
+  resolved_at: string | null;
   last_lat: number | null;
   last_lng: number | null;
   trigger_type: string;
 };
+
+type AlertQueryRow = AlertsChangeRow & {
+  user: { full_name: string; avatar_url: string | null } | null;
+};
+
+const dismissedBanners = createDismissedBannerStore(AsyncStorage);
 
 // The mobile equivalent of dashboard/app/dashboard/active-alerts.tsx — same
 // Realtime subscription, same lessons already learned there applied from
@@ -85,6 +111,12 @@ type AlertsChangeRow = {
 // effect running immediately on mount otherwise), and a .subscribe()
 // status callback that logs any non-SUBSCRIBED state clearly instead of
 // failing silently.
+//
+// Realtime only delivers changes while the socket is up, and Android drops
+// it whenever the app is backgrounded. So alerts are refetched (and the
+// channel rejoined if it is no longer SUBSCRIBED) on every return to the
+// foreground, and the fetch includes alerts resolved in the last hour so
+// one raised and resolved while the app was closed is still seen.
 export default function GuardianActiveAlertsScreen() {
   const router = useRouter();
   const { session } = useAuth();
@@ -105,7 +137,18 @@ export default function GuardianActiveAlertsScreen() {
   }, [t]);
 
   const [alerts, setAlerts] = useState<ActiveAlert[]>([]);
-  useGuardianLinkRevoked((userId) => setAlerts((prev) => prev.filter((a) => a.user_id !== userId)));
+  const [resolvedAlerts, setResolvedAlerts] = useState<ResolvedAlert[]>([]);
+  const [dismissedIds, setDismissedIds] = useState<ReadonlySet<string>>(new Set());
+  useGuardianLinkRevoked((userId) => {
+    setAlerts((prev) => prev.filter((a) => a.user_id !== userId));
+    setResolvedAlerts((prev) => prev.filter((a) => a.user_id !== userId));
+  });
+  // Mirrors `alerts` for the Realtime and refetch callbacks, which are
+  // created once and would otherwise only see the first render's list.
+  const alertsRef = useRef<ActiveAlert[]>([]);
+  useEffect(() => {
+    alertsRef.current = alerts;
+  }, [alerts]);
   const [loading, setLoading] = useState(true);
   const [resolvingId, setResolvingId] = useState<string | null>(null);
 
@@ -226,52 +269,86 @@ export default function GuardianActiveAlertsScreen() {
 
   useEffect(() => {
     let cancelled = false;
+    dismissedBanners.load().then((ids) => {
+      if (!cancelled) setDismissedIds(ids);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
-    async function loadInitial() {
+  useEffect(() => {
+    let cancelled = false;
+    // Only the newest fetch may write state; a slow response from an
+    // earlier foreground must not overwrite a newer one.
+    let latestRequest = 0;
+
+    async function loadAlerts() {
+      const request = ++latestRequest;
       const { data } = await supabase
         .from('alerts')
         .select(
-          'id, user_id, created_at, last_lat, last_lng, trigger_type, user:profiles!alerts_user_id_fkey(full_name, avatar_url)'
+          'id, user_id, status, created_at, resolved_at, last_lat, last_lng, trigger_type, user:profiles!alerts_user_id_fkey(full_name, avatar_url)'
         )
-        .eq('status', 'active')
+        .or(`status.eq.active,resolved_at.gte."${recentlyResolvedCutoff(Date.now())}"`)
         .order('created_at', { ascending: false });
 
-      if (cancelled) return;
+      if (cancelled || request !== latestRequest) return;
       if (!data) {
         setLoading(false);
         return;
       }
 
-      const rows = data as unknown as {
-        id: string;
-        user_id: string;
-        created_at: string;
-        last_lat: number | null;
-        last_lng: number | null;
-        trigger_type: string;
-        user: { full_name: string; avatar_url: string | null } | null;
-      }[];
+      const rows = data as unknown as AlertQueryRow[];
+      const nameOf = (row: AlertQueryRow) => row.user?.full_name || tRef.current('unnamedUser');
 
-      setAlerts(
-        rows.map((row) => ({
+      const active: ActiveAlert[] = rows
+        .filter((row) => row.status === 'active')
+        .map((row) => ({
           id: row.id,
           user_id: row.user_id,
           created_at: row.created_at,
           last_lat: row.last_lat,
           last_lng: row.last_lng,
           trigger_type: row.trigger_type,
-          full_name: row.user?.full_name || tRef.current('unnamedUser'),
+          full_name: nameOf(row),
           avatar_url: row.user?.avatar_url ?? null,
-        }))
+        }));
+      const resolved: ResolvedAlert[] = rows.flatMap((row) =>
+        row.status !== 'active' && row.resolved_at
+          ? [
+              {
+                id: row.id,
+                user_id: row.user_id,
+                created_at: row.created_at,
+                resolved_at: row.resolved_at,
+                trigger_type: row.trigger_type,
+                full_name: nameOf(row),
+              },
+            ]
+          : []
       );
+
+      // An alert that arrived while the app was in the background re-arms
+      // the alarm, the same as a Realtime INSERT does.
+      const known = new Set(alertsRef.current.map((a) => a.id));
+      if (active.some((a) => !known.has(a.id))) setAcknowledged(false);
+
+      setAlerts(active);
+      setResolvedAlerts(resolved);
       setLoading(false);
     }
 
-    loadInitial();
-
     let channel: RealtimeChannel | null = null;
+    let channelStatus: string | null = null;
 
-    async function setupRealtimeSubscription() {
+    async function subscribe() {
+      if (channel) {
+        const stale = channel;
+        channel = null;
+        await supabase.removeChannel(stale);
+      }
+
       const {
         data: { session },
       } = await supabase.auth.getSession();
@@ -284,10 +361,12 @@ export default function GuardianActiveAlertsScreen() {
 
       // Not crypto.randomUUID() — that's not guaranteed available on every
       // Hermes/RN version this app might run on, and all that's actually
-      // needed here is per-mount uniqueness, not cryptographic randomness.
+      // needed here is per-subscription uniqueness, not cryptographic
+      // randomness.
       const topic = `mobile-guardian-active-alerts-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      channelStatus = null;
 
-      channel = supabase
+      const next = supabase
         .channel(topic)
         .on(
           'postgres_changes',
@@ -333,34 +412,81 @@ export default function GuardianActiveAlertsScreen() {
           (payload) => {
             const row = payload.new as AlertsChangeRow;
 
-            setAlerts((prev) => {
-              if (row.status !== 'active') {
-                return prev.filter((a) => a.id !== row.id);
-              }
-              return prev.map((a) =>
-                a.id === row.id ? { ...a, last_lat: row.last_lat, last_lng: row.last_lng } : a
+            if (row.status === 'active') {
+              setAlerts((prev) =>
+                prev.map((a) =>
+                  a.id === row.id ? { ...a, last_lat: row.last_lat, last_lng: row.last_lng } : a
+                )
               );
-            });
+              return;
+            }
+
+            const previous = alertsRef.current.find((a) => a.id === row.id);
+            setAlerts((prev) => prev.filter((a) => a.id !== row.id));
+            const resolvedAt = row.resolved_at;
+            if (previous && resolvedAt) {
+              setResolvedAlerts((prev) => [
+                {
+                  id: previous.id,
+                  user_id: previous.user_id,
+                  full_name: previous.full_name,
+                  created_at: previous.created_at,
+                  trigger_type: previous.trigger_type,
+                  resolved_at: resolvedAt,
+                },
+                ...prev.filter((a) => a.id !== row.id),
+              ]);
+            }
           }
         )
         .subscribe((status, err) => {
+          // A replaced channel reports CLOSED; only the current one counts.
+          if (channel !== next) return;
+          channelStatus = status;
           if (status === 'SUBSCRIBED') return;
           console.error(
             `[GuardianActiveAlerts] Realtime subscription (${topic}) status: ${status}`,
             err
           );
         });
+      channel = next;
     }
 
-    setupRealtimeSubscription();
+    // One subscribe at a time: two quick foregrounds must not leave two
+    // channels open.
+    let subscribing: Promise<void> | null = null;
+    function resubscribe() {
+      subscribing ??= subscribe().finally(() => {
+        subscribing = null;
+      });
+    }
+
+    loadAlerts();
+    resubscribe();
+
+    let appState = AppState.currentState;
+    const appStateSubscription = AppState.addEventListener('change', (nextState) => {
+      const returning = appState !== 'active' && nextState === 'active';
+      appState = nextState;
+      if (!returning) return;
+
+      loadAlerts();
+      if (channelStatus !== 'SUBSCRIBED') resubscribe();
+    });
 
     return () => {
       cancelled = true;
+      appStateSubscription.remove();
       if (channel) {
         supabase.removeChannel(channel);
       }
     };
   }, []);
+
+  const dismissBanner = (alertId: string) => {
+    setDismissedIds((prev) => new Set(prev).add(alertId));
+    void dismissedBanners.dismiss(alertId);
+  };
 
   const handleResolve = async (alertId: string) => {
     setResolvingId(alertId);
@@ -373,7 +499,9 @@ export default function GuardianActiveAlertsScreen() {
     if (!error) {
       // Remove immediately rather than waiting on the Realtime UPDATE
       // event to round-trip back — it'll confirm the same thing shortly.
+      // This guardian resolved it themselves, so no "resolved" banner.
       setAlerts((prev) => prev.filter((a) => a.id !== alertId));
+      dismissBanner(alertId);
     }
   };
 
@@ -396,6 +524,12 @@ export default function GuardianActiveAlertsScreen() {
   if (showOnboarding) {
     return <OnboardingScreen role="guardian" onFinish={dismissOnboarding} />;
   }
+
+  const visibleResolvedAlerts = resolvedAlerts.filter(
+    (a) =>
+      !dismissedIds.has(a.id) &&
+      isRecentlyResolved({ status: 'resolved', resolved_at: a.resolved_at }, now)
+  );
 
   const shareLocationWarnings: LocationToggleNotice[] = [];
   if (locationHistory.enabled && locationHistory.mode === 'foreground') {
@@ -477,6 +611,26 @@ export default function GuardianActiveAlertsScreen() {
               </View>
               <PhoneNotSavedNotice />
               <SettingsLoadNotice />
+              {visibleResolvedAlerts.map((resolved) => (
+                <Banner
+                  key={resolved.id}
+                  tone="info"
+                  message={t(
+                    resolved.trigger_type === 'journey_overdue'
+                      ? 'resolvedMissedCheckinBanner'
+                      : 'resolvedSosBanner',
+                    {
+                      name: resolved.full_name,
+                      sentAt: clockTime(resolved.created_at),
+                      resolvedAt: clockTime(resolved.resolved_at),
+                    }
+                  )}
+                  action={{
+                    label: t('dismissResolvedAlertBanner'),
+                    onPress: () => dismissBanner(resolved.id),
+                  }}
+                />
+              ))}
               {loading && <ActivityIndicator color={colors.primary} />}
               {!loading && alerts.length === 0 && (
                 <Card style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.md }}>
@@ -519,6 +673,10 @@ export default function GuardianActiveAlertsScreen() {
       </View>
     </Screen>
   );
+}
+
+function clockTime(iso: string): string {
+  return new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }
 
 function relativeTime(
