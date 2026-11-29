@@ -696,6 +696,66 @@ export const translations = {
   removingGuardian: { en: 'Removing…', bn: 'সরানো হচ্ছে…' },
   keepGuardianButton: { en: 'Keep {name}', bn: '{name}-কে রাখুন' },
 
+  // --- Delete account ---
+  // The typed keyword stays the Latin word DELETE in both languages.
+  deleteAccountLink: { en: 'Delete account', bn: 'অ্যাকাউন্ট মুছে ফেলুন' },
+  deleteAccountTitle: {
+    en: 'Delete your SafePath account?',
+    bn: 'আপনার SafePath অ্যাকাউন্ট মুছে ফেলবেন?',
+  },
+  deleteAccountWhatGoes: {
+    en: 'This deletes right away, for good:',
+    bn: 'এতে সঙ্গে সঙ্গে, স্থায়ীভাবে মুছে যাবে:',
+  },
+  deleteAccountItemProfile: {
+    en: 'Your account, profile, phone number and profile photo',
+    bn: 'আপনার অ্যাকাউন্ট, প্রোফাইল, ফোন নম্বর ও প্রোফাইল ছবি',
+  },
+  deleteAccountItemSafety: {
+    en: 'Your SOS alerts, journeys and emergency contacts',
+    bn: 'আপনার SOS সতর্কবার্তা, যাত্রা ও জরুরি যোগাযোগ',
+  },
+  deleteAccountItemLocation: {
+    en: 'Your live location sharing and location history',
+    bn: 'আপনার লাইভ অবস্থান শেয়ার ও অবস্থানের ইতিহাস',
+  },
+  deleteAccountItemLinksUser: {
+    en: 'Your links with your guardians',
+    bn: 'আপনার অভিভাবকদের সঙ্গে সংযোগ',
+  },
+  deleteAccountItemLinksGuardian: {
+    en: 'Your links with the people you look after, and your invite codes',
+    bn: 'আপনি যাঁদের দেখাশোনা করেন তাঁদের সঙ্গে সংযোগ, ও আপনার আমন্ত্রণ কোড',
+  },
+  deleteAccountLinkedUser: {
+    en: 'Your guardians will stop getting your alerts and seeing your location. Their own accounts are not affected.',
+    bn: 'আপনার অভিভাবকেরা আর আপনার সতর্কবার্তা পাবেন না এবং আপনার অবস্থান দেখতে পাবেন না। তাঁদের নিজেদের অ্যাকাউন্ট যেমন আছে তেমনই থাকবে।',
+  },
+  deleteAccountLinkedGuardian: {
+    en: 'The people you look after will stop seeing your location, and you will stop getting their alerts. Their own accounts are not affected.',
+    bn: 'আপনি যাঁদের দেখাশোনা করেন, তাঁরা আর আপনার অবস্থান দেখতে পাবেন না এবং আপনি তাঁদের সতর্কবার্তা আর পাবেন না। তাঁদের নিজেদের অ্যাকাউন্ট যেমন আছে তেমনই থাকবে।',
+  },
+  deleteAccountIrreversible: {
+    en: 'This cannot be undone. Deleted data cannot be recovered.',
+    bn: 'এটি আর ফেরানো যাবে না। মুছে ফেলা তথ্য আর ফিরে পাওয়া যাবে না।',
+  },
+  deleteAccountTypeLabel: { en: 'Type DELETE to confirm', bn: 'নিশ্চিত করতে DELETE লিখুন' },
+  deleteAccountConfirmButton: { en: 'Delete my account', bn: 'আমার অ্যাকাউন্ট মুছে ফেলুন' },
+  deletingAccount: { en: 'Deleting…', bn: 'মুছে ফেলা হচ্ছে…' },
+  keepAccountButton: { en: 'Keep my account', bn: 'অ্যাকাউন্ট রেখে দিন' },
+  deleteAccountFailed: {
+    en: "Couldn't delete your account. Check your connection and try again.",
+    bn: 'অ্যাকাউন্ট মুছে ফেলা যায়নি। ইন্টারনেট সংযোগ দেখে আবার চেষ্টা করুন।',
+  },
+  deleteAccountSessionExpired: {
+    en: 'Your sign-in has expired. Sign out, sign in again, then try once more.',
+    bn: 'আপনার সাইন ইনের মেয়াদ শেষ হয়েছে। সাইন আউট করে আবার সাইন ইন করুন, তারপর আবার চেষ্টা করুন।',
+  },
+  accountDeletedMessage: {
+    en: 'Your account and its data have been deleted.',
+    bn: 'আপনার অ্যাকাউন্ট ও এর সব তথ্য মুছে ফেলা হয়েছে।',
+  },
+
   // --- Settings ---
   settingsTitle: { en: 'Settings', bn: 'সেটিংস' },
   signedInAs: { en: 'Signed in as {email}', bn: '{email} হিসেবে সাইন ইন করা আছে' },
