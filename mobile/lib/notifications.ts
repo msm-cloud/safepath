@@ -48,7 +48,7 @@ import { Platform } from 'react-native';
 // expo-notifications' own index.js, evaluated successfully every time
 // (the crash traced above comes from a *later*, unrelated re-export in
 // that same file, not from this import).
-function localNotificationsUnavailable(): boolean {
+export function notificationsUnavailable(): boolean {
   return Platform.OS === 'android' && isRunningInExpoGo();
 }
 
@@ -57,7 +57,7 @@ export async function scheduleArrivalCheckNotification(params: {
   body: string;
   fireAt: Date;
 }): Promise<string | null> {
-  if (localNotificationsUnavailable()) {
+  if (notificationsUnavailable()) {
     console.warn(
       '[notifications] Skipping the "did you arrive safely?" reminder — expo-notifications is not usable in Expo Go on Android (see the comment at the top of mobile/lib/notifications.ts). Use a development build to enable it. This is only a convenience nudge; the server-side cron job remains the actual safety mechanism.'
     );
@@ -91,7 +91,7 @@ export async function scheduleArrivalCheckNotification(params: {
 
 export async function cancelScheduledNotification(id: string | null): Promise<void> {
   if (!id) return;
-  if (localNotificationsUnavailable()) return; // never successfully scheduled one in the first place
+  if (notificationsUnavailable()) return; // never successfully scheduled one in the first place
 
   try {
     const Notifications = await import('expo-notifications');
