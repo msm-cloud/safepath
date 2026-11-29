@@ -1,4 +1,4 @@
-import { setAudioModeAsync, useAudioPlayer } from 'expo-audio';
+import { useAudioPlayer } from 'expo-audio';
 import { useEffect, useState } from 'react';
 import { AppState, Modal, Pressable, StyleSheet, Text, Vibration, View } from 'react-native';
 
@@ -48,10 +48,6 @@ export default function FakeCallFlow({ call, onEnd }: FakeCallFlowProps) {
 
   useEffect(() => {
     if (!audible) return;
-    // expo-audio pauses players when the app goes to the background and
-    // resumes them on return, which would bring the tone back on unlock.
-    // Opting out while ringing leaves the stopping to the listener below.
-    void setAudioModeAsync({ shouldPlayInBackground: true }).catch(() => {});
     Vibration.vibrate(FAKE_CALL_RING_VIBRATION_PATTERN, true);
     if (ringOutLoud) {
       ringPlayer.seekTo(0);
@@ -60,9 +56,20 @@ export default function FakeCallFlow({ call, onEnd }: FakeCallFlowProps) {
     return () => {
       Vibration.cancel();
       ringPlayer.pause();
-      void setAudioModeAsync({ shouldPlayInBackground: false }).catch(() => {});
     };
   }, [audible, ringOutLoud, ringPlayer]);
+
+  // expo-audio pauses players when the app goes to the background and
+  // resumes them on return, which would bring the tone back on unlock.
+  // While silenced, any such resume is stopped as soon as it is reported.
+  useEffect(() => {
+    if (!silenced) return;
+    ringPlayer.pause();
+    const subscription = ringPlayer.addListener('playbackStatusUpdate', (status) => {
+      if (status.playing) ringPlayer.pause();
+    });
+    return () => subscription.remove();
+  }, [silenced, ringPlayer]);
 
   useEffect(() => {
     if (!audible) return;
