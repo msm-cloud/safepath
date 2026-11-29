@@ -271,6 +271,20 @@ deploy workflow; each one is deployed by hand after its PR merges.
   pnpm test:claim-guardian-request
   ```
 
+- **`delete-account`** — deletes the caller's own account immediately, with
+  no grace period (Settings → Delete account in the app). Removes the
+  caller's folder in the `avatars` bucket, runs the service-role-only
+  `delete_account_data` (see
+  [`20261129120000_delete_account.sql`](supabase/migrations/20261129120000_delete_account.sql)
+  and [Account deletion](docs/ARCHITECTURE.md#account-deletion)), then
+  deletes the auth user. Every step is safe to retry. Deployed with JWT
+  verification on; needs no secrets beyond the runtime defaults. Tested the
+  same way:
+
+  ```bash
+  pnpm test:delete-account
+  ```
+
 ## Design system (mobile)
 
 Colours, spacing, radius, type and shadows live in
