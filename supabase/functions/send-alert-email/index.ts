@@ -11,6 +11,10 @@
 //   SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY — auto-provided by the Edge
 //     Function runtime, not something to configure manually.
 //   RESEND_API_KEY — set as a project secret in the dashboard already.
+//   RESEND_FROM_ADDRESS — sender on a Resend-verified domain, e.g.
+//     "SafePath Alerts <alerts@example.com>". Optional: falls back to
+//     Resend's sandbox sender, which can only deliver to the Resend
+//     account owner's own address.
 //
 // This function intentionally does NOT import types from
 // packages/shared-types/ — Deno Edge Functions are bundled/deployed as a
@@ -21,9 +25,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.45.4';
 
 const RESEND_API_URL = 'https://api.resend.com/emails';
-// Resend's shared test/sandbox sender — swap for a verified domain's
-// address once one exists.
-const FROM_ADDRESS = 'onboarding@resend.dev';
+const SANDBOX_FROM_ADDRESS = 'onboarding@resend.dev';
 
 type RequestBody = {
   alert_id?: unknown;
@@ -78,6 +80,8 @@ Deno.serve(async (req: Request) => {
     console.error('send-alert-email: RESEND_API_KEY not set.');
     return jsonResponse({ success: false, error: 'server_misconfigured' }, 500);
   }
+
+  const fromAddress = resolveFromAddress();
 
   // Bypasses RLS — this function only ever runs server-side, invoked by the
   // alerts_notify_guardians_on_insert trigger with a service_role bearer
@@ -149,6 +153,7 @@ Deno.serve(async (req: Request) => {
 
     const sendResult = await sendAlertEmail({
       resendApiKey,
+      from: fromAddress,
       to: email,
       fullName: displayName,
       alertCreatedAt: alert.created_at,
@@ -174,13 +179,24 @@ Deno.serve(async (req: Request) => {
   });
 });
 
+function resolveFromAddress(): string {
+  const configured = Deno.env.get('RESEND_FROM_ADDRESS')?.trim();
+  if (configured) return configured;
+
+  console.warn(
+    `send-alert-email: RESEND_FROM_ADDRESS not set — using sandbox sender ${SANDBOX_FROM_ADDRESS}, which Resend only delivers to the account owner's address. Guardian emails will fail until a verified-domain sender is configured.`
+  );
+  return SANDBOX_FROM_ADDRESS;
+}
+
 async function sendAlertEmail(params: {
   resendApiKey: string;
+  from: string;
   to: string;
   fullName: string;
   alertCreatedAt: string;
 }): Promise<{ ok: true } | { ok: false; error: string }> {
-  const { resendApiKey, to, fullName, alertCreatedAt } = params;
+  const { resendApiKey, from, to, fullName, alertCreatedAt } = params;
 
   const alertTime = new Date(alertCreatedAt).toUTCString();
 
@@ -192,7 +208,7 @@ async function sendAlertEmail(params: {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        from: FROM_ADDRESS,
+        from,
         to,
         subject: `🚨 SafePath Alert: ${fullName} needs help`,
         html: `
@@ -205,12 +221,15 @@ async function sendAlertEmail(params: {
 
     if (!response.ok) {
       const text = await response.text();
+      console.error(`send-alert-email: Resend API returned ${response.status}: ${text}`);
       return { ok: false, error: `Resend API returned ${response.status}: ${text}` };
     }
 
     return { ok: true };
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    const message = err instanceof Error ? err.message : String(err);
+    console.error(`send-alert-email: Resend request failed: ${message}`);
+    return { ok: false, error: message };
   }
 }
 

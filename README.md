@@ -218,8 +218,16 @@ deploy workflow; each one is deployed by hand after its PR merges.
 
 - **`send-alert-email`** — emails guardians when an alert is raised
   (called by a database trigger). Recipients come from
-  `sos_recipient_guardian_ids`, so revoked links are never emailed. Needs the
-  `RESEND_API_KEY` secret.
+  `sos_recipient_guardian_ids`, so revoked links are never emailed. Secrets:
+
+  | Secret                | Used for                                                                                                                                                                      |
+  | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+  | `RESEND_API_KEY`      | Resend API key; the function returns 500 until it's set                                                                                                                       |
+  | `RESEND_FROM_ADDRESS` | sender on a Resend-verified domain, e.g. `SafePath Alerts <alerts@example.com>`. Unset falls back to `onboarding@resend.dev`, which Resend only delivers to the account owner |
+
+  Set the sender with
+  `supabase secrets set RESEND_FROM_ADDRESS="SafePath Alerts <alerts@example.com>" --project-ref <project-ref>`.
+
 - **`auth-identifier`** — phone-number sign-in and password reset that
   never returns the account's email, with per-IP and per-phone rate limits
   (`auth_rate_limit_events`, see
