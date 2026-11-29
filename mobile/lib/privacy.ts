@@ -1,4 +1,4 @@
-// The privacy policy page (the dashboard's /privacy, which its sign-up and
-// log-in pages link to). Comes from config because the dashboard's public
-// address differs per deployment; empty hides the sign-up privacy line.
+// The public privacy policy page, linked from sign-up and the background
+// location disclosure. Comes from config because the address differs per
+// deployment; empty hides both links.
 export const PRIVACY_POLICY_URL = process.env.EXPO_PUBLIC_PRIVACY_POLICY_URL?.trim() ?? '';
