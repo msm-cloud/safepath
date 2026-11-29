@@ -327,6 +327,42 @@ export const translations = {
     bn: 'আপনি ইতিমধ্যে অন্য একটি ডিভাইস থেকে আপনার অবস্থান শেয়ার করছেন। প্রথমে সেখানে বন্ধ করুন।',
   },
 
+  // --- Background location disclosure ---
+  // Shown before the system location prompt whenever "Allow all the time"
+  // isn't granted yet. Google Play requires it to name the data, say it is
+  // collected while the app is closed or not in use, and say what for, so
+  // keep all three in each purpose line.
+  backgroundLocationDisclosureTitle: {
+    en: 'Use your location in the background?',
+    bn: 'ব্যাকগ্রাউন্ডে আপনার অবস্থান ব্যবহার করবে?',
+  },
+  backgroundLocationDisclosureLiveSharing: {
+    en: 'SafePath collects your location data, even when the app is closed or not in use, to share your live location with your linked guardians until you turn sharing off.',
+    bn: 'অ্যাপ বন্ধ থাকলে বা ব্যবহার না করলেও সেফপাথ আপনার অবস্থানের তথ্য সংগ্রহ করে, যাতে আপনি শেয়ারিং বন্ধ না করা পর্যন্ত আপনার যুক্ত অভিভাবকদের সাথে আপনার লাইভ লোকেশন শেয়ার করা যায়।',
+  },
+  backgroundLocationDisclosureLocationHistory: {
+    en: "SafePath collects your location data, even when the app is closed or not in use, to save a location snapshot every few minutes so your linked guardians can look back over where you've been. Saved points are deleted after the period you choose.",
+    bn: 'অ্যাপ বন্ধ থাকলে বা ব্যবহার না করলেও সেফপাথ আপনার অবস্থানের তথ্য সংগ্রহ করে, যাতে প্রতি কয়েক মিনিট অন্তর আপনার অবস্থান সংরক্ষণ করা যায় এবং আপনার যুক্ত অভিভাবকরা আপনি কোথায় ছিলেন তা দেখতে পারেন। আপনার বেছে নেওয়া সময় পরে সংরক্ষিত তথ্য মুছে যায়।',
+  },
+  backgroundLocationDisclosureGuardianLocationHistory: {
+    en: "SafePath collects your location data, even when the app is closed or not in use, to save a location snapshot every few minutes so the people you support can look back over where you've been. Saved points are deleted after the period you choose.",
+    bn: 'অ্যাপ বন্ধ থাকলে বা ব্যবহার না করলেও সেফপাথ আপনার অবস্থানের তথ্য সংগ্রহ করে, যাতে প্রতি কয়েক মিনিট অন্তর আপনার অবস্থান সংরক্ষণ করা যায় এবং আপনি যাদের সহায়তা করেন তারা আপনি কোথায় ছিলেন তা দেখতে পারে। আপনার বেছে নেওয়া সময় পরে সংরক্ষিত তথ্য মুছে যায়।',
+  },
+  backgroundLocationDisclosureNotification: {
+    en: 'A notification stays on the whole time, and you can turn this off anytime.',
+    bn: 'পুরো সময় একটি নোটিফিকেশন দেখা যাবে, এবং আপনি যেকোনো সময় এটি বন্ধ করতে পারবেন।',
+  },
+  backgroundLocationDisclosureNextStepAndroid: {
+    en: 'Next, Android asks for location access. Choose "Allow all the time" to keep this working while your phone is locked.',
+    bn: 'এরপর অ্যান্ড্রয়েড লোকেশন অ্যাক্সেস চাইবে। ফোন লক থাকলেও এটি চালু রাখতে "সব সময় অনুমতি দিন" বেছে নিন।',
+  },
+  backgroundLocationDisclosureNextStepIos: {
+    en: 'Next, iOS asks for location access. Choose "Always" to keep this working while your phone is locked.',
+    bn: 'এরপর iOS লোকেশন অ্যাক্সেস চাইবে। ফোন লক থাকলেও এটি চালু রাখতে "সব সময়" বেছে নিন।',
+  },
+  backgroundLocationDisclosureContinue: { en: 'Continue', bn: 'চালিয়ে যান' },
+  backgroundLocationDisclosureNotNow: { en: 'Not now', bn: 'এখন নয়' },
+
   // --- Recorded live location / location history (Home screen + Android
   // recording notification) ---
   // Separate feature from live sharing above: a slower breadcrumb trail a

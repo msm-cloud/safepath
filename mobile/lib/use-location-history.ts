@@ -1,6 +1,8 @@
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
 
+import { useAuth } from '@/lib/auth-context';
+import { useBackgroundLocationDisclosure } from '@/lib/background-location-disclosure';
 import { useLanguage } from '@/lib/language-context';
 import { getLiveSharingPermission, requestLiveSharingPermissions } from '@/lib/location';
 import { isLiveSharingActive } from '@/lib/live-sharing';
@@ -53,6 +55,9 @@ export type UseLocationHistory = {
 export function useLocationHistory(): UseLocationHistory {
   const { loaded, locationHistoryEnabled, setLocationHistoryEnabled } = useUserSettings();
   const { t } = useLanguage();
+  const { role } = useAuth();
+  const confirmBackgroundLocation = useBackgroundLocationDisclosure();
+  const disclosurePurpose = role === 'guardian' ? 'guardianLocationHistory' : 'locationHistory';
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<LocationHistoryError | null>(null);
@@ -149,6 +154,12 @@ export function useLocationHistory(): UseLocationHistory {
     setBusy(true);
     setError(null);
 
+    // Not now leaves recording off with no error: the person chose that.
+    if (!(await confirmBackgroundLocation(disclosurePurpose))) {
+      setBusy(false);
+      return;
+    }
+
     // Foreground permission is the floor. Background ("Allow all the time")
     // upgrades recording to keep running while the app is closed or locked;
     // without it we still record while the app is open (foreground mode)
@@ -188,7 +199,14 @@ export function useLocationHistory(): UseLocationHistory {
       }
     }
     setBusy(false);
-  }, [busy, setLocationHistoryEnabled, notificationTitle, notificationBody]);
+  }, [
+    busy,
+    confirmBackgroundLocation,
+    disclosurePurpose,
+    setLocationHistoryEnabled,
+    notificationTitle,
+    notificationBody,
+  ]);
 
   const stop = useCallback(async () => {
     if (busy) return;
