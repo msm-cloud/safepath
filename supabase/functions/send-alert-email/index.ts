@@ -11,7 +11,6 @@
 //   SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY — auto-provided by the Edge
 //     Function runtime, not something to configure manually.
 //   RESEND_API_KEY — set as a project secret in the dashboard already.
-//   DASHBOARD_URL — optional; defaults to http://localhost:3000 below.
 //
 // This function intentionally does NOT import types from
 // packages/shared-types/ — Deno Edge Functions are bundled/deployed as a
@@ -25,7 +24,6 @@ const RESEND_API_URL = 'https://api.resend.com/emails';
 // Resend's shared test/sandbox sender — swap for a verified domain's
 // address once one exists.
 const FROM_ADDRESS = 'onboarding@resend.dev';
-const DASHBOARD_URL = Deno.env.get('DASHBOARD_URL') ?? 'http://localhost:3000';
 
 type RequestBody = {
   alert_id?: unknown;
@@ -185,7 +183,6 @@ async function sendAlertEmail(params: {
   const { resendApiKey, to, fullName, alertCreatedAt } = params;
 
   const alertTime = new Date(alertCreatedAt).toUTCString();
-  const dashboardLink = `${DASHBOARD_URL}/dashboard`;
 
   try {
     const response = await fetch(RESEND_API_URL, {
@@ -201,7 +198,7 @@ async function sendAlertEmail(params: {
         html: `
           <p>🚨 <strong>${escapeHtml(fullName)}</strong> just triggered an SOS alert on SafePath.</p>
           <p><strong>Time:</strong> ${alertTime}</p>
-          <p><a href="${dashboardLink}">Open the SafePath dashboard</a> to see more and check on them.</p>
+          <p>Open the SafePath app to see details.</p>
         `,
       }),
     });
