@@ -490,6 +490,7 @@ export type Database = {
           created_at: string
           device_id: string
           id: string
+          platform: string
           token: string
           token_type: string
           updated_at: string
@@ -499,6 +500,7 @@ export type Database = {
           created_at?: string
           device_id: string
           id?: string
+          platform: string
           token: string
           token_type?: string
           updated_at?: string
@@ -508,6 +510,7 @@ export type Database = {
           created_at?: string
           device_id?: string
           id?: string
+          platform?: string
           token?: string
           token_type?: string
           updated_at?: string
@@ -612,6 +615,10 @@ export type Database = {
       purge_expired_location_history: { Args: never; Returns: undefined }
       purge_old_live_locations: { Args: never; Returns: undefined }
       redeem_guardian_invite: { Args: { p_invite_code: string }; Returns: Json }
+      register_push_token: {
+        Args: { p_device_id: string; p_platform: string; p_token: string }
+        Returns: undefined
+      }
       resolve_login_identifier: {
         Args: { identifier: string }
         Returns: string

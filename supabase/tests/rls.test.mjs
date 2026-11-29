@@ -3370,8 +3370,8 @@ console.log('\n--- delete_account_data ---');
       [studentId, guardianId]
     );
     await db.query(
-      `insert into public.push_tokens (user_id, token, device_id)
-       values ($1, $2, 'device-1')`,
+      `insert into public.push_tokens (user_id, token, platform, device_id)
+       values ($1, $2, 'android', 'device-1')`,
       [userId, `token-${userId}`]
     );
     return { alertId: alert.id, sessionId: session.id };
@@ -3488,6 +3488,88 @@ console.log('\n--- delete_account_data ---');
       remaining.length === 1 &&
       remaining[0].id === keptLink
   );
+}
+
+console.log('\n--- register_push_token ---');
+{
+  const p1 = await mkUser('P1', 'guardian');
+  const p2 = await mkUser('P2', 'guardian');
+  const register = (token, platform = 'android', deviceId = 'phone-1') =>
+    db.query(`select public.register_push_token($1, $2, $3)`, [token, platform, deviceId]);
+  const tokensOf = async (userId) =>
+    (
+      await db.query(
+        `select token, platform, token_type from public.push_tokens where user_id = $1`,
+        [userId]
+      )
+    ).rows;
+
+  await asUser(p1, async () => {
+    await register('ExponentPushToken[aaa]');
+    await register('ExponentPushToken[bbb]');
+  });
+  const p1Rows = await tokensOf(p1);
+  check(
+    'registering again on the same device replaces the token instead of adding a row',
+    p1Rows.length === 1 &&
+      p1Rows[0].token === 'ExponentPushToken[bbb]' &&
+      p1Rows[0].platform === 'android' &&
+      p1Rows[0].token_type === 'expo'
+  );
+
+  await asUser(p2, async () => {
+    await register('ExponentPushToken[bbb]', 'android', 'phone-1');
+  });
+  check(
+    "a device's token moves to the account now signed in on it",
+    (await tokensOf(p1)).length === 0 && (await tokensOf(p2)).length === 1
+  );
+
+  await asUser(p1, async () => {
+    const visible = (await db.query(`select user_id from public.push_tokens`)).rows;
+    check(
+      "a user cannot read another user's push tokens",
+      visible.every((row) => row.user_id === p1)
+    );
+    const deleted = await db.query(`delete from public.push_tokens where user_id = $1`, [p2]);
+    check("a user cannot delete another user's push tokens", deleted.affectedRows === 0);
+  });
+
+  await asUser(p1, async () => {
+    let rejected = false;
+    try {
+      await db.query(`savepoint s`);
+      await register('ExponentPushToken[ccc]', 'windows');
+    } catch {
+      rejected = true;
+      await db.query(`rollback to savepoint s`);
+    }
+    check('an unknown platform is rejected', rejected);
+  });
+
+  await asUser(null, async () => {
+    let rejected = false;
+    try {
+      await db.query(`savepoint s`);
+      await register('ExponentPushToken[ddd]');
+    } catch {
+      rejected = true;
+      await db.query(`rollback to savepoint s`);
+    }
+    check('registering without signing in is rejected', rejected);
+  });
+
+  await asAnon(async () => {
+    let denied = false;
+    try {
+      await db.query(`savepoint s`);
+      await register('ExponentPushToken[eee]');
+    } catch (err) {
+      denied = /permission denied/i.test(String(err.message ?? err));
+      await db.query(`rollback to savepoint s`);
+    }
+    check('the anon role cannot call register_push_token', denied);
+  });
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);
