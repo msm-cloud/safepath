@@ -13,7 +13,7 @@ export type Database = {
   // Allows to automatically instantiate createClient with right options
   // instead of createClient<Database, { PostgrestVersion: 'XX' }>(URL, KEY)
   __InternalSupabase: {
-    PostgrestVersion: "14.5"
+    PostgrestVersion: "14.15"
   }
   public: {
     Tables: {
@@ -569,6 +569,7 @@ export type Database = {
         Args: { p_request_id: string }
         Returns: Json
       }
+      delete_account_data: { Args: { p_user_id: string }; Returns: Json }
       expire_guardian_invites: { Args: never; Returns: undefined }
       expire_guardian_requests: { Args: never; Returns: undefined }
       generate_guardian_request_code: { Args: never; Returns: string }
