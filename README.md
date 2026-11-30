@@ -228,6 +228,23 @@ deploy workflow; each one is deployed by hand after its PR merges.
   Set the sender with
   `supabase secrets set RESEND_FROM_ADDRESS="SafePath Alerts <alerts@example.com>" --project-ref <project-ref>`.
 
+- **`send-alert-push`** — sends a high-priority push to every registered
+  device of each accepted guardian when an alert is raised, through Expo's
+  push service. Called by the same trigger as `send-alert-email`, with its
+  own `pg_net` request. It only accepts a `service_role` token, skips an
+  alert that is already resolved, writes the title in each guardian's
+  `preferred_language`, and deletes tokens Expo reports as
+  `DeviceNotRegistered`. Deploy with
+  `supabase functions deploy send-alert-push --project-ref <project-ref>`
+  (JWT verification on). Secrets:
+
+  | Secret              | Used for                                                                          |
+  | ------------------- | --------------------------------------------------------------------------------- |
+  | `EXPO_ACCESS_TOKEN` | optional; needed only if "Enhanced push security" is enabled for the Expo project |
+
+  Android delivery also needs FCM V1 credentials uploaded to EAS; see
+  [Push notifications](#push-notifications-mobile).
+
 - **`auth-identifier`** — phone-number sign-in and password reset that
   never returns the account's email, with per-IP and per-phone rate limits
   (`auth_rate_limit_events`, see
@@ -352,6 +369,32 @@ location. Before either asks for it, the app shows an in-app disclosure
 (`components/BackgroundLocationDisclosure.tsx`) saying what is collected in
 the background and why, as Google Play requires; "Not now" leaves the
 feature off.
+
+### Push notifications (mobile)
+
+Guardians register for alert pushes after signing in
+(`components/GuardianPushNotifications.tsx`); students are not asked. The
+app stores its Expo push token with `register_push_token()`, which keeps one
+row per device and moves a device's token to whoever is signed in on it.
+Signing out deletes the row. On Android, pushes use the high-importance
+`alerts` channel (sound, vibration, lock-screen visible), and tapping one
+opens the guardian's Home. Push does not work in Expo Go; use a development
+or preview build.
+
+One-time setup for Android delivery:
+
+1. Firebase console → the SafePath Android app (`com.msmcloud.safepath`) →
+   download `google-services.json` into `mobile/` (git-ignored).
+2. Firebase console → Project settings → Service accounts → generate a new
+   private key (JSON). Keep it out of the repo.
+3. `cd mobile && eas credentials --platform android` → the build profile →
+   Google Service Account → "Manage your Google Service Account Key for
+   Push Notifications (FCM V1)" → upload that JSON.
+4. Make a new native build (`eas build`); an OTA update cannot add push.
+
+Even when a push is missed, Home refetches alerts every time the app comes
+to the foreground and shows any alert resolved in the last hour as a
+dismissible banner.
 
 ## Tooling
 

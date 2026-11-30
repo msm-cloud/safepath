@@ -58,6 +58,9 @@ jobs:
       - name: delete-account tests
         run: pnpm test:delete-account
 
+      - name: send-alert-push tests
+        run: pnpm test:send-alert-push
+
       - name: Mobile unit tests
         run: pnpm test:mobile
 

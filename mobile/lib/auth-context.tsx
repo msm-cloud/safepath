@@ -20,6 +20,7 @@ import { requestAccountDeletion } from '@/lib/delete-account';
 import { stopLiveSharing, stopLiveSharingOnDevice } from '@/lib/live-sharing';
 import { profileCache } from '@/lib/device-profile-cache';
 import { resetLocationHistoryOnDevice } from '@/lib/location-history';
+import { unregisterPushToken } from '@/lib/push-notifications';
 import {
   personaMatchesRole,
   resolveSessionRole,
@@ -157,6 +158,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch (err) {
       console.warn('[auth] live-sharing teardown on sign-out failed:', err);
     }
+    // While still signed in, so RLS allows the delete; this phone must stop
+    // receiving this account's alerts.
+    if (session) await unregisterPushToken(session.user.id);
     await tearDownDevice();
     await supabase.auth.signOut();
   };

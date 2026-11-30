@@ -215,7 +215,7 @@ at the database.
   revokes expired pending codes so they leave the student's list.
 - **SOS recipients**: `sos_recipient_guardian_ids(p_user_id)` is the only list of who is
   told about an SOS outside the app. It is callable by the service role only.
-  `send-alert-email` uses it, and the push sender must use it too.
+  `send-alert-email` and `send-alert-push` both use it.
 - **Open guardian apps**: `guardian_links` is in the Realtime publication.
   `lib/use-guardian-link-revoked.ts` listens for the signed-in guardian's links turning
   `revoked`, and the active alerts, live sharing, location history and past alerts views
@@ -294,3 +294,28 @@ the app stops its location tasks, clears everything it stored on the device exce
 "what's new" marker, signs out locally and shows a confirmation on the welcome screen. On
 any failure the person stays signed in, and a retry picks up where the last attempt
 stopped.
+
+## Guardian alert delivery
+
+An alert (SOS or `journey_overdue`) reaches a guardian four ways, each one a fallback for
+the others:
+
+| Path                                | When it works                    | Where                                  |
+| ----------------------------------- | -------------------------------- | -------------------------------------- |
+| Realtime `postgres_changes` on Home | app open, socket connected       | `mobile/app/(guardian)/index.tsx`      |
+| Push through Expo (FCM on Android)  | app closed or backgrounded       | `supabase/functions/send-alert-push/`  |
+| Email through Resend                | always, if the guardian has mail | `supabase/functions/send-alert-email/` |
+| Refetch on foreground               | next time the app is opened      | `mobile/app/(guardian)/index.tsx`      |
+
+- **Trigger**: `alerts_notify_guardians_on_insert` queues one `pg_net` request per function,
+  each in its own exception block, so a failing email or push never blocks the other or the
+  alert insert. Both use `sos_recipient_guardian_ids`.
+- **Tokens**: `push_tokens` holds one row per (user, device). The app writes it only through
+  `register_push_token()`, which also removes the same token from any other account, so a
+  phone that changes hands stops getting the previous account's alerts even if that
+  sign-out never reached the server. RLS limits direct access to the owner's rows.
+- **Foreground refetch**: Home reloads alerts on every return to the foreground and rejoins
+  the Realtime channel if it is no longer `SUBSCRIBED`. The query returns active alerts and
+  alerts resolved within the last 60 minutes; the latter show as an info banner, not an
+  alarm. Dismissals are stored per device (`lib/resolved-alert-banners.ts`), and an alert
+  the guardian resolves themselves never shows a banner.

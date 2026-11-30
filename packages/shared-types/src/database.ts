@@ -13,7 +13,7 @@ export type Database = {
   // Allows to automatically instantiate createClient with right options
   // instead of createClient<Database, { PostgrestVersion: 'XX' }>(URL, KEY)
   __InternalSupabase: {
-    PostgrestVersion: "14.5"
+    PostgrestVersion: "14.15"
   }
   public: {
     Tables: {
@@ -490,6 +490,7 @@ export type Database = {
           created_at: string
           device_id: string
           id: string
+          platform: string
           token: string
           token_type: string
           updated_at: string
@@ -499,6 +500,7 @@ export type Database = {
           created_at?: string
           device_id: string
           id?: string
+          platform: string
           token: string
           token_type?: string
           updated_at?: string
@@ -508,6 +510,7 @@ export type Database = {
           created_at?: string
           device_id?: string
           id?: string
+          platform?: string
           token?: string
           token_type?: string
           updated_at?: string
@@ -566,6 +569,7 @@ export type Database = {
         Args: { p_request_id: string }
         Returns: Json
       }
+      delete_account_data: { Args: { p_user_id: string }; Returns: Json }
       expire_guardian_invites: { Args: never; Returns: undefined }
       expire_guardian_requests: { Args: never; Returns: undefined }
       generate_guardian_request_code: { Args: never; Returns: string }
@@ -612,6 +616,10 @@ export type Database = {
       purge_expired_location_history: { Args: never; Returns: undefined }
       purge_old_live_locations: { Args: never; Returns: undefined }
       redeem_guardian_invite: { Args: { p_invite_code: string }; Returns: Json }
+      register_push_token: {
+        Args: { p_device_id: string; p_platform: string; p_token: string }
+        Returns: undefined
+      }
       resolve_login_identifier: {
         Args: { identifier: string }
         Returns: string
