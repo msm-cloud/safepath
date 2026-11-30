@@ -6,6 +6,7 @@ import { useColorScheme } from 'react-native';
 import 'react-native-reanimated';
 
 import AppUpdatePrompts from '@/components/AppUpdatePrompts';
+import { BackgroundLocationDisclosureProvider } from '@/components/BackgroundLocationDisclosure';
 import ShakeSosListener from '@/components/ShakeSosListener';
 import { AuthProvider, useAuth } from '@/lib/auth-context';
 import { rootRoute } from '@/lib/auth-session';
@@ -75,25 +76,29 @@ function RootLayoutNav() {
           scheme rather than "auto", which reads an unspecified system
           scheme as dark while the app falls back to light. */}
       <StatusBar style={colorScheme === 'dark' ? 'light' : 'dark'} />
-      <Stack>
-        {/* Existing student experience — completely unchanged. */}
-        <Stack.Protected guard={route === 'user'}>
-          <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-        </Stack.Protected>
-        {/* New parallel guardian experience — see app/(guardian)/. */}
-        <Stack.Protected guard={route === 'guardian'}>
-          <Stack.Screen name="(guardian)" options={{ headerShown: false }} />
-        </Stack.Protected>
-        <Stack.Protected guard={route === 'auth'}>
-          <Stack.Screen name="(auth)" options={{ headerShown: false }} />
-        </Stack.Protected>
-        {/* Deliberately NOT inside any Stack.Protected block — see
-            reset-password.tsx's own top-of-file comment for why: the
-            recovery link's tokens get exchanged for a real session while
-            this screen is showing, and a guard here would immediately
-            navigate away before the person can set a new password. */}
-        <Stack.Screen name="reset-password" options={{ headerShown: false }} />
-      </Stack>
+      {/* Wraps the navigator so any screen can ask for the background
+          location disclosure before the system prompt. */}
+      <BackgroundLocationDisclosureProvider>
+        <Stack>
+          {/* Existing student experience — completely unchanged. */}
+          <Stack.Protected guard={route === 'user'}>
+            <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+          </Stack.Protected>
+          {/* New parallel guardian experience — see app/(guardian)/. */}
+          <Stack.Protected guard={route === 'guardian'}>
+            <Stack.Screen name="(guardian)" options={{ headerShown: false }} />
+          </Stack.Protected>
+          <Stack.Protected guard={route === 'auth'}>
+            <Stack.Screen name="(auth)" options={{ headerShown: false }} />
+          </Stack.Protected>
+          {/* Deliberately NOT inside any Stack.Protected block — see
+              reset-password.tsx's own top-of-file comment for why: the
+              recovery link's tokens get exchanged for a real session while
+              this screen is showing, and a guard here would immediately
+              navigate away before the person can set a new password. */}
+          <Stack.Screen name="reset-password" options={{ headerShown: false }} />
+        </Stack>
+      </BackgroundLocationDisclosureProvider>
 
       {/* Mounted once, app-wide, alongside the Stack rather than inside any
           one screen — active on every authenticated screen (any role, any

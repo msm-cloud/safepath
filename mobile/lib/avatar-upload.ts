@@ -1,5 +1,6 @@
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
+import { Platform } from 'react-native';
 
 import { supabase } from '@/lib/supabase';
 import { forgetSignedAvatarUrl } from '@/lib/use-signed-avatar-url';
@@ -31,8 +32,12 @@ async function pick(source: AvatarSource): Promise<ImagePicker.ImagePickerResult
       quality: 1, // compression happens in the manipulate step below
     });
   }
-  const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-  if (!perm.granted) return 'denied';
+  // Android hands this to the system photo picker, which needs no storage
+  // permission; the app blocks those permissions in app.json.
+  if (Platform.OS !== 'android') {
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) return 'denied';
+  }
   return ImagePicker.launchImageLibraryAsync({
     mediaTypes: ['images'],
     allowsEditing: true,
@@ -71,11 +76,11 @@ export async function pickAndUploadAvatar(params: {
 }): Promise<AvatarUploadResult> {
   const { userId, source, previousPath } = params;
 
-  const picked = await pick(source);
-  if (picked === 'denied') return { ok: false, reason: 'permission_denied' };
-  if (picked.canceled || !picked.assets?.[0]) return { ok: false, reason: 'cancelled' };
-
   try {
+    const picked = await pick(source);
+    if (picked === 'denied') return { ok: false, reason: 'permission_denied' };
+    if (picked.canceled || !picked.assets?.[0]) return { ok: false, reason: 'cancelled' };
+
     const jpegUri = await toSquareJpeg(picked.assets[0].uri);
     // fetch().arrayBuffer() is the reliable React Native path for a
     // file:// URI — a Blob from .blob() can upload as 0 bytes on Hermes.

@@ -327,6 +327,42 @@ export const translations = {
     bn: 'আপনি ইতিমধ্যে অন্য একটি ডিভাইস থেকে আপনার অবস্থান শেয়ার করছেন। প্রথমে সেখানে বন্ধ করুন।',
   },
 
+  // --- Background location disclosure ---
+  // Shown before the system location prompt whenever "Allow all the time"
+  // isn't granted yet. Google Play requires it to name the data, say it is
+  // collected while the app is closed or not in use, and say what for, so
+  // keep all three in each purpose line.
+  backgroundLocationDisclosureTitle: {
+    en: 'Use your location in the background?',
+    bn: 'ব্যাকগ্রাউন্ডে আপনার অবস্থান ব্যবহার করবে?',
+  },
+  backgroundLocationDisclosureLiveSharing: {
+    en: 'SafePath collects your location data, even when the app is closed or not in use, to share your live location with your linked guardians until you turn sharing off.',
+    bn: 'অ্যাপ বন্ধ থাকলে বা ব্যবহার না করলেও সেফপাথ আপনার অবস্থানের তথ্য সংগ্রহ করে, যাতে আপনি শেয়ারিং বন্ধ না করা পর্যন্ত আপনার যুক্ত অভিভাবকদের সাথে আপনার লাইভ লোকেশন শেয়ার করা যায়।',
+  },
+  backgroundLocationDisclosureLocationHistory: {
+    en: "SafePath collects your location data, even when the app is closed or not in use, to save a location snapshot every few minutes so your linked guardians can look back over where you've been. Saved points are deleted after the period you choose.",
+    bn: 'অ্যাপ বন্ধ থাকলে বা ব্যবহার না করলেও সেফপাথ আপনার অবস্থানের তথ্য সংগ্রহ করে, যাতে প্রতি কয়েক মিনিট অন্তর আপনার অবস্থান সংরক্ষণ করা যায় এবং আপনার যুক্ত অভিভাবকরা আপনি কোথায় ছিলেন তা দেখতে পারেন। আপনার বেছে নেওয়া সময় পরে সংরক্ষিত তথ্য মুছে যায়।',
+  },
+  backgroundLocationDisclosureGuardianLocationHistory: {
+    en: "SafePath collects your location data, even when the app is closed or not in use, to save a location snapshot every few minutes so the people you support can look back over where you've been. Saved points are deleted after the period you choose.",
+    bn: 'অ্যাপ বন্ধ থাকলে বা ব্যবহার না করলেও সেফপাথ আপনার অবস্থানের তথ্য সংগ্রহ করে, যাতে প্রতি কয়েক মিনিট অন্তর আপনার অবস্থান সংরক্ষণ করা যায় এবং আপনি যাদের সহায়তা করেন তারা আপনি কোথায় ছিলেন তা দেখতে পারে। আপনার বেছে নেওয়া সময় পরে সংরক্ষিত তথ্য মুছে যায়।',
+  },
+  backgroundLocationDisclosureNotification: {
+    en: 'A notification stays on the whole time, and you can turn this off anytime.',
+    bn: 'পুরো সময় একটি নোটিফিকেশন দেখা যাবে, এবং আপনি যেকোনো সময় এটি বন্ধ করতে পারবেন।',
+  },
+  backgroundLocationDisclosureNextStepAndroid: {
+    en: 'Next, Android asks for location access. Choose "Allow all the time" to keep this working while your phone is locked.',
+    bn: 'এরপর অ্যান্ড্রয়েড লোকেশন অ্যাক্সেস চাইবে। ফোন লক থাকলেও এটি চালু রাখতে "সব সময় অনুমতি দিন" বেছে নিন।',
+  },
+  backgroundLocationDisclosureNextStepIos: {
+    en: 'Next, iOS asks for location access. Choose "Always" to keep this working while your phone is locked.',
+    bn: 'এরপর iOS লোকেশন অ্যাক্সেস চাইবে। ফোন লক থাকলেও এটি চালু রাখতে "সব সময়" বেছে নিন।',
+  },
+  backgroundLocationDisclosureContinue: { en: 'Continue', bn: 'চালিয়ে যান' },
+  backgroundLocationDisclosureNotNow: { en: 'Not now', bn: 'এখন নয়' },
+
   // --- Recorded live location / location history (Home screen + Android
   // recording notification) ---
   // Separate feature from live sharing above: a slower breadcrumb trail a
@@ -659,6 +695,66 @@ export const translations = {
   removeGuardianConfirm: { en: 'Remove guardian', bn: 'অভিভাবক সরান' },
   removingGuardian: { en: 'Removing…', bn: 'সরানো হচ্ছে…' },
   keepGuardianButton: { en: 'Keep {name}', bn: '{name}-কে রাখুন' },
+
+  // --- Delete account ---
+  // The typed keyword stays the Latin word DELETE in both languages.
+  deleteAccountLink: { en: 'Delete account', bn: 'অ্যাকাউন্ট মুছে ফেলুন' },
+  deleteAccountTitle: {
+    en: 'Delete your SafePath account?',
+    bn: 'আপনার SafePath অ্যাকাউন্ট মুছে ফেলবেন?',
+  },
+  deleteAccountWhatGoes: {
+    en: 'This deletes right away, for good:',
+    bn: 'এতে সঙ্গে সঙ্গে, স্থায়ীভাবে মুছে যাবে:',
+  },
+  deleteAccountItemProfile: {
+    en: 'Your account, profile, phone number and profile photo',
+    bn: 'আপনার অ্যাকাউন্ট, প্রোফাইল, ফোন নম্বর ও প্রোফাইল ছবি',
+  },
+  deleteAccountItemSafety: {
+    en: 'Your SOS alerts, journeys and emergency contacts',
+    bn: 'আপনার SOS সতর্কবার্তা, যাত্রা ও জরুরি যোগাযোগ',
+  },
+  deleteAccountItemLocation: {
+    en: 'Your live location sharing and location history',
+    bn: 'আপনার লাইভ অবস্থান শেয়ার ও অবস্থানের ইতিহাস',
+  },
+  deleteAccountItemLinksUser: {
+    en: 'Your links with your guardians',
+    bn: 'আপনার অভিভাবকদের সঙ্গে সংযোগ',
+  },
+  deleteAccountItemLinksGuardian: {
+    en: 'Your links with the people you look after, and your invite codes',
+    bn: 'আপনি যাঁদের দেখাশোনা করেন তাঁদের সঙ্গে সংযোগ, ও আপনার আমন্ত্রণ কোড',
+  },
+  deleteAccountLinkedUser: {
+    en: 'Your guardians will stop getting your alerts and seeing your location. Their own accounts are not affected.',
+    bn: 'আপনার অভিভাবকেরা আর আপনার সতর্কবার্তা পাবেন না এবং আপনার অবস্থান দেখতে পাবেন না। তাঁদের নিজেদের অ্যাকাউন্ট যেমন আছে তেমনই থাকবে।',
+  },
+  deleteAccountLinkedGuardian: {
+    en: 'The people you look after will stop seeing your location, and you will stop getting their alerts. Their own accounts are not affected.',
+    bn: 'আপনি যাঁদের দেখাশোনা করেন, তাঁরা আর আপনার অবস্থান দেখতে পাবেন না এবং আপনি তাঁদের সতর্কবার্তা আর পাবেন না। তাঁদের নিজেদের অ্যাকাউন্ট যেমন আছে তেমনই থাকবে।',
+  },
+  deleteAccountIrreversible: {
+    en: 'This cannot be undone. Deleted data cannot be recovered.',
+    bn: 'এটি আর ফেরানো যাবে না। মুছে ফেলা তথ্য আর ফিরে পাওয়া যাবে না।',
+  },
+  deleteAccountTypeLabel: { en: 'Type DELETE to confirm', bn: 'নিশ্চিত করতে DELETE লিখুন' },
+  deleteAccountConfirmButton: { en: 'Delete my account', bn: 'আমার অ্যাকাউন্ট মুছে ফেলুন' },
+  deletingAccount: { en: 'Deleting…', bn: 'মুছে ফেলা হচ্ছে…' },
+  keepAccountButton: { en: 'Keep my account', bn: 'অ্যাকাউন্ট রেখে দিন' },
+  deleteAccountFailed: {
+    en: "Couldn't delete your account. Check your connection and try again.",
+    bn: 'অ্যাকাউন্ট মুছে ফেলা যায়নি। ইন্টারনেট সংযোগ দেখে আবার চেষ্টা করুন।',
+  },
+  deleteAccountSessionExpired: {
+    en: 'Your sign-in has expired. Sign out, sign in again, then try once more.',
+    bn: 'আপনার সাইন ইনের মেয়াদ শেষ হয়েছে। সাইন আউট করে আবার সাইন ইন করুন, তারপর আবার চেষ্টা করুন।',
+  },
+  accountDeletedMessage: {
+    en: 'Your account and its data have been deleted.',
+    bn: 'আপনার অ্যাকাউন্ট ও এর সব তথ্য মুছে ফেলা হয়েছে।',
+  },
 
   // --- Settings ---
   settingsTitle: { en: 'Settings', bn: 'সেটিংস' },

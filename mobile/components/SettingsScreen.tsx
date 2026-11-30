@@ -27,7 +27,7 @@ const EDIT_BADGE_SIZE = 30;
 // ((guardian)/settings.tsx) tab groups. Each setting lives on its own
 // screen; this one only navigates there, plus the profile photo and sign
 // out. Emergency contacts (students) and share location (guardians) are
-// the only role-specific rows.
+// the only role-specific rows. Delete account sits alone at the bottom.
 
 export default function SettingsScreen() {
   const { session, role, signOut } = useAuth();
@@ -237,6 +237,15 @@ export default function SettingsScreen() {
         loading={signingOut}
         onPress={handleSignOut}
       />
+
+      <ListGroup>
+        <ListRow
+          title={t('deleteAccountLink')}
+          icon={{ ios: 'trash.fill', android: 'delete', web: 'delete' }}
+          iconTone="danger"
+          onPress={() => router.push('/delete-account')}
+        />
+      </ListGroup>
 
       <Text variant="caption" color="textMuted" align="center">
         {t('appVersionLabel', { version: APP_VERSION })}

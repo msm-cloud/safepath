@@ -1,3 +1,4 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { Session } from '@supabase/supabase-js';
 import {
   createContext,
@@ -9,7 +10,13 @@ import {
   useState,
 } from 'react';
 
+import {
+  keysToClearAfterDeletion,
+  markAccountDeleted,
+  type DeleteAccountResult,
+} from '@/lib/account-deletion';
 import { createAuthSession, INITIAL_AUTH_SNAPSHOT, type AuthSnapshot } from '@/lib/auth-session';
+import { requestAccountDeletion } from '@/lib/delete-account';
 import { stopLiveSharing, stopLiveSharingOnDevice } from '@/lib/live-sharing';
 import { profileCache } from '@/lib/device-profile-cache';
 import { resetLocationHistoryOnDevice } from '@/lib/location-history';
@@ -27,6 +34,7 @@ import {
 } from '@/lib/sign-in-gate';
 import { clearSosContactsCache } from '@/lib/sos-contacts';
 import { supabase } from '@/lib/supabase';
+import { WHATS_NEW_KEY } from '@/lib/whats-new-storage';
 
 export type { ProfileRole } from '@/lib/personas';
 
@@ -48,6 +56,9 @@ type AuthContextValue = {
   // only lets the new session into the app once profiles.role matches it.
   signInAs: (persona: Persona, attempt: AuthAttempt) => Promise<SignInAsResult>;
   signOut: () => Promise<void>;
+  // Deletes the account on the server, then clears this device and signs
+  // out. Anything but 'deleted' leaves the person signed in.
+  deleteAccount: () => Promise<DeleteAccountResult>;
 };
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
@@ -55,6 +66,22 @@ const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 async function fetchRole(userId: string): Promise<ProfileRole | null> {
   const { data } = await supabase.from('profiles').select('role').eq('id', userId).single();
   return data?.role ?? null;
+}
+
+// Stops location history and clears the offline copies of the previous
+// user's contacts, name and preferences. Best-effort.
+async function tearDownDevice(): Promise<void> {
+  try {
+    await resetLocationHistoryOnDevice();
+  } catch (err) {
+    console.warn('[auth] location-history teardown failed:', err);
+  }
+  const cleared = await Promise.allSettled([clearSosContactsCache(), profileCache.clear()]);
+  for (const result of cleared) {
+    if (result.status === 'rejected') {
+      console.warn('[auth] offline cache clear failed:', result.reason);
+    }
+  }
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -130,24 +157,36 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch (err) {
       console.warn('[auth] live-sharing teardown on sign-out failed:', err);
     }
-    try {
-      await resetLocationHistoryOnDevice();
-    } catch (err) {
-      console.warn('[auth] location-history teardown on sign-out failed:', err);
-    }
-    // The on-device copies hold the previous user's contacts, name and
-    // preferences.
-    const cleared = await Promise.allSettled([clearSosContactsCache(), profileCache.clear()]);
-    for (const result of cleared) {
-      if (result.status === 'rejected') {
-        console.warn('[auth] offline cache clear on sign-out failed:', result.reason);
-      }
-    }
+    await tearDownDevice();
     await supabase.auth.signOut();
   };
 
+  // The server has already ended every session and removed the account, so
+  // only the device is left: stop its tasks, forget everything it stored
+  // and drop the session locally (the server-side one is gone with the user).
+  const deleteAccount = async (): Promise<DeleteAccountResult> => {
+    const result = await requestAccountDeletion();
+    if (result !== 'deleted') return result;
+
+    try {
+      await stopLiveSharingOnDevice();
+    } catch (err) {
+      console.warn('[auth] live-sharing teardown on account deletion failed:', err);
+    }
+    await tearDownDevice();
+    try {
+      const keys = keysToClearAfterDeletion(await AsyncStorage.getAllKeys(), [WHATS_NEW_KEY]);
+      if (keys.length > 0) await AsyncStorage.multiRemove(keys);
+    } catch (err) {
+      console.warn('[auth] storage clear on account deletion failed:', err);
+    }
+    markAccountDeleted();
+    await supabase.auth.signOut({ scope: 'local' });
+    return result;
+  };
+
   return (
-    <AuthContext.Provider value={{ session, role, loading, signInAs, signOut }}>
+    <AuthContext.Provider value={{ session, role, loading, signInAs, signOut, deleteAccount }}>
       {children}
     </AuthContext.Provider>
   );

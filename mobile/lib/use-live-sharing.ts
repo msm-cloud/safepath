@@ -2,6 +2,7 @@ import { useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
 
 import { useAuth } from '@/lib/auth-context';
+import { useBackgroundLocationDisclosure } from '@/lib/background-location-disclosure';
 import { useLanguage } from '@/lib/language-context';
 import { getLiveSharingPermission, requestLiveSharingPermissions } from '@/lib/location';
 import {
@@ -42,6 +43,7 @@ export type UseLiveSharing = {
 export function useLiveSharing(): UseLiveSharing {
   const { session } = useAuth();
   const { t } = useLanguage();
+  const confirmBackgroundLocation = useBackgroundLocationDisclosure();
   const userId = session?.user.id;
 
   const [loading, setLoading] = useState(true);
@@ -145,6 +147,12 @@ export function useLiveSharing(): UseLiveSharing {
     setBusy(true);
     setError(null);
 
+    // Not now leaves sharing off with no error: the person chose that.
+    if (!(await confirmBackgroundLocation('liveSharing'))) {
+      setBusy(false);
+      return;
+    }
+
     const permission = await requestLiveSharingPermissions();
     if (permission === 'denied') {
       setError('permission-denied');
@@ -168,7 +176,7 @@ export function useLiveSharing(): UseLiveSharing {
       setError('start-failed');
     }
     setBusy(false);
-  }, [userId, busy, notificationTitle, notificationBody]);
+  }, [userId, busy, confirmBackgroundLocation, notificationTitle, notificationBody]);
 
   const stop = useCallback(async () => {
     if (busy) return;

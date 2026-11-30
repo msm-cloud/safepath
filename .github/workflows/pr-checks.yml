@@ -2,7 +2,7 @@ name: PR checks
 
 # Lint, type check, formatting and the test suites on every PR. Needs no
 # secrets: the RLS suite runs the migrations against an in-process PGlite
-# database and the auth-identifier and mobile suites fake their Supabase
+# database and the edge function and mobile suites fake their Supabase
 # calls, so nothing here touches the live project.
 on:
   pull_request:
@@ -54,6 +54,9 @@ jobs:
 
       - name: claim-guardian-request tests
         run: pnpm test:claim-guardian-request
+
+      - name: delete-account tests
+        run: pnpm test:delete-account
 
       - name: Mobile unit tests
         run: pnpm test:mobile

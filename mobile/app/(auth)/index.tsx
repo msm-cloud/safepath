@@ -1,15 +1,17 @@
 import { useRouter } from 'expo-router';
 import { SymbolView, type SymbolViewProps } from 'expo-symbols';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { View } from 'react-native';
 
 import AuthHeader from '@/components/AuthHeader';
 import LocationPrivacyNote from '@/components/LocationPrivacyNote';
+import Banner from '@/components/ui/Banner';
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
 import IconTile from '@/components/ui/IconTile';
 import Screen from '@/components/ui/Screen';
 import Text from '@/components/ui/Text';
+import { clearAccountDeletedNotice, isAccountDeletedNoticePending } from '@/lib/account-deletion';
 import { useLanguage } from '@/lib/language-context';
 import {
   DEFAULT_PERSONA,
@@ -35,10 +37,15 @@ export default function WelcomeScreen() {
   const { colors, spacing } = useTheme();
   const router = useRouter();
   const [persona, setPersona] = useState<Persona>(DEFAULT_PERSONA);
+  // Shown on the first welcome screen after an account deletion signed out.
+  const [accountDeleted] = useState(isAccountDeletedNoticePending);
+  useEffect(clearAccountDeletedNotice, []);
 
   return (
     <Screen background="welcome" contentStyle={{ gap: spacing.lg }}>
       <AuthHeader leading="brand" />
+
+      {accountDeleted && <Banner tone="success" message={t('accountDeletedMessage')} />}
 
       <View style={{ gap: spacing.sm }}>
         <Text variant="display" accessibilityRole="header">

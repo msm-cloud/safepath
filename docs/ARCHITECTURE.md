@@ -266,3 +266,31 @@ for one release cycle for installed 1.1/1.2 apps.
   still redeem a student-made code ("Have a code from an older SafePath?") and the
   student's Guardians tab can still make one ("Guardian has an older SafePath?"). The
   dashboard no longer links anyone; it tells web-only guardians to link from the app.
+
+## Account deletion
+
+Settings → **Delete account** (`components/DeleteAccountScreen.tsx`, both roles) deletes
+the account and all of its data at once; there is no grace period. The person types the
+Latin word `DELETE` in either language to enable the button, and the app sends it to the
+`delete-account` Edge Function, which checks it again.
+
+| Data                                                                   | How it goes                                                 |
+| ---------------------------------------------------------------------- | ----------------------------------------------------------- |
+| `profiles`                                                             | deleted by `delete_account_data`                            |
+| `alerts` → `alert_locations`, `journeys`                               | ended if active, then cascade from `profiles`               |
+| `live_sharing_sessions` → `live_locations`                             | ended if active, then cascade from `profiles`               |
+| `location_history_points`, `location_history_retention` (both columns) | cascade from `profiles`                                     |
+| `emergency_contacts`, `push_tokens`                                    | cascade from `profiles`                                     |
+| `guardian_links` where the user is the student                         | cascade from `profiles`                                     |
+| `guardian_links` where the user is the guardian                        | deleted explicitly (the FK is `ON DELETE SET NULL`)         |
+| `guardian_requests` the user created                                   | cascade from `profiles`                                     |
+| `guardian_requests` the user claimed                                   | marked `declined` (the FK is `SET NULL`), then nulled       |
+| `avatars/<uid>/…` in storage                                           | removed by the Edge Function (storage has no foreign keys)  |
+| `auth.users`                                                           | deleted last with the admin API                             |
+| `auth_rate_limit_events`                                               | not linked to a user (salted hashes), purged after 24 hours |
+
+The other person on a guardian link keeps their account; only the link goes. On success
+the app stops its location tasks, clears everything it stored on the device except the
+"what's new" marker, signs out locally and shows a confirmation on the welcome screen. On
+any failure the person stays signed in, and a retry picks up where the last attempt
+stopped.

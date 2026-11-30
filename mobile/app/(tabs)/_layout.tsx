@@ -123,6 +123,13 @@ export default function TabLayout() {
         }}
       />
       <Tabs.Screen
+        name="delete-account"
+        options={{
+          title: t('deleteAccountLink'),
+          href: null,
+        }}
+      />
+      <Tabs.Screen
         name="language"
         options={{
           title: t('languageLabel'),

@@ -12,6 +12,14 @@ export async function hasStartedBackgroundLocationTask(taskName: string): Promis
   return Location.hasStartedLocationUpdatesAsync(taskName);
 }
 
+// Web has no background location at all, so there is nothing to disclose
+// or ask for there; reported as granted so callers go straight on.
+export async function hasBackgroundLocationPermission(): Promise<boolean> {
+  if (!BACKGROUND_LOCATION_SUPPORTED) return true;
+  const background = await Location.getBackgroundPermissionsAsync();
+  return background.granted;
+}
+
 export type Coordinates = { lat: number; lng: number };
 
 // Outcome of asking for the permissions live location sharing needs:

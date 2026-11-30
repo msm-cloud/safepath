@@ -83,10 +83,10 @@ when an account has no profile row and can't be fixed from the app. EAS
 builds and updates read it from an EAS environment variable of the same
 name; without it the message is shown with no address.
 
-`EXPO_PUBLIC_PRIVACY_POLICY_URL` is the public address of the dashboard's
-`/privacy` page, linked from the sign-up screen. Like the support address,
-EAS builds need it as an EAS environment variable; while it is empty the
-sign-up screen leaves the privacy line out.
+`EXPO_PUBLIC_PRIVACY_POLICY_URL` is the public address of the privacy
+policy, linked from the sign-up screen and the background location
+disclosure. Like the support address, EAS builds need it as an EAS
+environment variable; while it is empty both links are left out.
 
 ### Run the mobile app (Expo)
 
@@ -271,6 +271,20 @@ deploy workflow; each one is deployed by hand after its PR merges.
   pnpm test:claim-guardian-request
   ```
 
+- **`delete-account`** — deletes the caller's own account immediately, with
+  no grace period (Settings → Delete account in the app). Removes the
+  caller's folder in the `avatars` bucket, runs the service-role-only
+  `delete_account_data` (see
+  [`20261129120000_delete_account.sql`](supabase/migrations/20261129120000_delete_account.sql)
+  and [Account deletion](docs/ARCHITECTURE.md#account-deletion)), then
+  deletes the auth user. Every step is safe to retry. Deployed with JWT
+  verification on; needs no secrets beyond the runtime defaults. Tested the
+  same way:
+
+  ```bash
+  pnpm test:delete-account
+  ```
+
 ## Design system (mobile)
 
 Colours, spacing, radius, type and shadows live in
@@ -316,6 +330,20 @@ foreground, downloads it in the background, and offers "Restart now" /
 sharing is active. Before an update users will notice, edit
 [`mobile/constants/WhatsNew.ts`](mobile/constants/WhatsNew.ts): a new `id`
 shows its bullets once per device; an empty `id` shows nothing.
+
+### Android permissions
+
+`android.blockedPermissions` in `mobile/app.json` strips permissions that
+the Expo template or a library adds but the app never uses (microphone,
+overlay, storage, activity recognition, media-playback foreground service),
+so they never reach the Play Store manifest. Check the merged list with
+`npx expo config --type introspect` after adding a native module.
+
+Live location sharing and location history need "Allow all the time"
+location. Before either asks for it, the app shows an in-app disclosure
+(`components/BackgroundLocationDisclosure.tsx`) saying what is collected in
+the background and why, as Google Play requires; "Not now" leaves the
+feature off.
 
 ## Tooling
 

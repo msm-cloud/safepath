@@ -3298,5 +3298,197 @@ console.log('\n--- one accepted link per user and guardian ---');
   }
 }
 
+console.log('\n--- delete_account_data ---');
+{
+  const one = async (sql, params = []) => (await db.query(sql, params)).rows[0];
+  const count = async (sql, params) => Number((await one(sql, params)).n);
+  const deleteAccount = (userId) =>
+    asServiceRole(async () => {
+      const raw = (await one(`select public.delete_account_data($1) as r`, [userId])).r;
+      return typeof raw === 'string' ? JSON.parse(raw) : raw;
+    });
+  // Every row anywhere that still points at the user.
+  const leftovers = (userId) =>
+    count(
+      `select
+         (select count(*) from public.profiles where id = $1)
+       + (select count(*) from public.guardian_links where user_id = $1 or guardian_id = $1)
+       + (select count(*) from public.guardian_requests where guardian_id = $1 or claimed_by = $1)
+       + (select count(*) from public.emergency_contacts where user_id = $1)
+       + (select count(*) from public.alerts where user_id = $1)
+       + (select count(*) from public.journeys where user_id = $1)
+       + (select count(*) from public.live_sharing_sessions where user_id = $1)
+       + (select count(*) from public.location_history_points where user_id = $1)
+       + (select count(*) from public.location_history_retention
+           where user_id = $1 or guardian_id = $1)
+       + (select count(*) from public.push_tokens where user_id = $1) as n`,
+      [userId]
+    );
+  const link = async (studentId, guardianId) =>
+    (
+      await one(
+        `insert into public.guardian_links (user_id, guardian_id, status, accepted_at)
+         values ($1, $2, 'accepted', now()) returning id`,
+        [studentId, guardianId]
+      )
+    ).id;
+  const seed = async (userId, partnerId, role) => {
+    await db.query(
+      `insert into public.emergency_contacts (user_id, name, phone)
+       values ($1, 'Ammu', '01700000000')`,
+      [userId]
+    );
+    const alert = await one(
+      `insert into public.alerts (user_id, last_lat, last_lng) values ($1, 23.8, 90.4) returning id`,
+      [userId]
+    );
+    await db.query(
+      `insert into public.alert_locations (alert_id, lat, lng) values ($1, 23.8, 90.4)`,
+      [alert.id]
+    );
+    await db.query(
+      `insert into public.journeys (user_id, expected_arrival_at)
+       values ($1, now() + interval '1 hour')`,
+      [userId]
+    );
+    const session = await one(
+      `insert into public.live_sharing_sessions (user_id, is_active) values ($1, true) returning id`,
+      [userId]
+    );
+    await db.query(
+      `insert into public.live_locations (session_id, lat, lng) values ($1, 23.8, 90.4)`,
+      [session.id]
+    );
+    await db.query(
+      `insert into public.location_history_points (user_id, lat, lng) values ($1, 23.8, 90.4)`,
+      [userId]
+    );
+    const [studentId, guardianId] = role === 'user' ? [userId, partnerId] : [partnerId, userId];
+    await db.query(
+      `insert into public.location_history_retention (user_id, guardian_id, recorded_by_role)
+       values ($1, $2, 'user'), ($1, $2, 'guardian')`,
+      [studentId, guardianId]
+    );
+    await db.query(
+      `insert into public.push_tokens (user_id, token, device_id)
+       values ($1, $2, 'device-1')`,
+      [userId, `token-${userId}`]
+    );
+    return { alertId: alert.id, sessionId: session.id };
+  };
+
+  // A student with a guardian, and a second guardian whose request they claimed.
+  const s = await mkUser('DS1', 'user');
+  const g = await mkUser('DG1', 'guardian');
+  const g2 = await mkUser('DG2', 'guardian');
+  await link(s, g);
+  const { alertId, sessionId } = await seed(s, g, 'user');
+  const req = await one(
+    `insert into public.guardian_requests (guardian_id, code, status, claimed_by, claimed_at)
+     values ($1, 'DLTQ2345', 'claimed', $2, now()) returning id`,
+    [g2, s]
+  );
+
+  await asUser(s, async () => {
+    let denied = false;
+    try {
+      await db.query(`select public.delete_account_data($1)`, [s]);
+    } catch (err) {
+      denied = /permission denied/i.test(String(err.message ?? err));
+    }
+    check('a signed-in user cannot call delete_account_data', denied);
+  });
+
+  // Records each row's state as it is deleted, to see it was ended first.
+  await db.exec(`
+    create table public.test_deleted_rows (what text, state text);
+    create function public.test_record_delete() returns trigger language plpgsql as $$
+    begin
+      insert into public.test_deleted_rows values (
+        tg_table_name,
+        case when tg_table_name = 'live_sharing_sessions'
+          then (to_jsonb(old) ->> 'is_active') else (to_jsonb(old) ->> 'status') end
+      );
+      return old;
+    end $$;
+    create trigger test_seen before delete on public.alerts
+      for each row execute function public.test_record_delete();
+    create trigger test_seen before delete on public.journeys
+      for each row execute function public.test_record_delete();
+    create trigger test_seen before delete on public.live_sharing_sessions
+      for each row execute function public.test_record_delete();
+  `);
+
+  const first = await deleteAccount(s);
+  const seen = (await db.query(`select what, state from public.test_deleted_rows order by what`))
+    .rows;
+  await db.exec(`
+    drop trigger test_seen on public.alerts;
+    drop trigger test_seen on public.journeys;
+    drop trigger test_seen on public.live_sharing_sessions;
+    drop function public.test_record_delete();
+    drop table public.test_deleted_rows;
+  `);
+
+  check('deleting a student succeeds', first.success === true && first.already_deleted === false);
+  check('no row is left for the deleted student', (await leftovers(s)) === 0);
+  check(
+    'alert locations and live points go with their parents',
+    (await count(
+      `select (select count(*) from public.alert_locations where alert_id = $1)
+            + (select count(*) from public.live_locations where session_id = $2) as n`,
+      [alertId, sessionId]
+    )) === 0
+  );
+  check(
+    'the active SOS, journey and live sharing are ended before deletion',
+    JSON.stringify(seen) ===
+      JSON.stringify([
+        { what: 'alerts', state: 'resolved' },
+        { what: 'journeys', state: 'cancelled' },
+        { what: 'live_sharing_sessions', state: 'false' },
+      ])
+  );
+  check(
+    'the guardian keeps their account',
+    (await count(`select count(*) as n from public.profiles where id = $1`, [g])) === 1
+  );
+  check(
+    'a request the student claimed is declined, not left claimed',
+    (await one(`select status from public.guardian_requests where id = $1`, [req.id])).status ===
+      'declined'
+  );
+  const again = await deleteAccount(s);
+  check(
+    'a retry succeeds and reports the account already gone',
+    again.success === true && again.already_deleted === true
+  );
+
+  // A guardian linked to a student who also has a second guardian.
+  const s2 = await mkUser('DS2', 'user');
+  const g3 = await mkUser('DG3', 'guardian');
+  const g4 = await mkUser('DG4', 'guardian');
+  await link(s2, g3);
+  const keptLink = await link(s2, g4);
+  await seed(g3, s2, 'guardian');
+  await db.query(
+    `insert into public.guardian_requests (guardian_id, code) values ($1, 'DLTW2345')`,
+    [g3]
+  );
+
+  const guardianResult = await deleteAccount(g3);
+  check('deleting a guardian succeeds', guardianResult.success === true);
+  check('no row is left for the deleted guardian', (await leftovers(g3)) === 0);
+  const remaining = (
+    await db.query(`select id from public.guardian_links where user_id = $1`, [s2])
+  ).rows;
+  check(
+    "the student keeps their account and their other guardian's link",
+    (await count(`select count(*) as n from public.profiles where id = $1`, [s2])) === 1 &&
+      remaining.length === 1 &&
+      remaining[0].id === keptLink
+  );
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exitCode = 1;
