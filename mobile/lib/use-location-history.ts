@@ -5,9 +5,7 @@ import { useAuth } from '@/lib/auth-context';
 import { useBackgroundLocationDisclosure } from '@/lib/background-location-disclosure';
 import { useLanguage } from '@/lib/language-context';
 import { getLiveSharingPermission, requestLiveSharingPermissions } from '@/lib/location';
-import { isLiveSharingActive } from '@/lib/live-sharing';
 import {
-  isLocationHistoryActive,
   type LocationHistoryMode,
   setLocationHistoryEnabledFlag,
   startLocationHistory,
@@ -44,7 +42,7 @@ export type UseLocationHistory = {
 // the DB flag (source of truth), the OS task, the permission grant, and
 // whether live sharing is currently holding the foreground service (in
 // which case history rides along via live-sharing.ts's piggyback call and
-// this hook keeps the standalone task stopped — only one notification).
+// the standalone task stays stopped — only one notification).
 //
 // Permission handling mirrors use-live-sharing.ts: foreground location is
 // the floor, and only a hard 'denied' turns the feature back off. A
@@ -115,24 +113,15 @@ export function useLocationHistory(): UseLocationHistory {
           );
         }
 
-        // Live sharing already holds a foreground service and feeds history
-        // through the piggyback path — keep our own task stopped.
-        if (await isLiveSharingActive()) {
+        try {
+          await startLocationHistory(resolvedMode, foregroundServiceText);
+        } catch {
+          // Keep the feature on (the next focus retries), but surface the
+          // failure — otherwise the toggle reads ON while nothing records.
           await stopLocationHistory();
-          return;
-        }
-
-        if (!(await isLocationHistoryActive(resolvedMode))) {
-          try {
-            await startLocationHistory(resolvedMode, foregroundServiceText);
-          } catch {
-            // Keep the feature on (the next focus retries), but surface the
-            // failure — otherwise the toggle reads ON while nothing records.
-            await stopLocationHistory();
-            if (!cancelled) {
-              setMode(null);
-              setError('start-failed');
-            }
+          if (!cancelled) {
+            setMode(null);
+            setError('start-failed');
           }
         }
       })();
@@ -188,15 +177,13 @@ export function useLocationHistory(): UseLocationHistory {
     await setLocationHistoryEnabledFlag(true);
     setMode(resolvedMode);
 
-    if (!(await isLiveSharingActive())) {
-      try {
-        await startLocationHistory(resolvedMode, { notificationTitle, notificationBody });
-      } catch {
-        await setLocationHistoryEnabled(false);
-        await setLocationHistoryEnabledFlag(false);
-        setMode(null);
-        setError('start-failed');
-      }
+    try {
+      await startLocationHistory(resolvedMode, { notificationTitle, notificationBody });
+    } catch {
+      await setLocationHistoryEnabled(false);
+      await setLocationHistoryEnabledFlag(false);
+      setMode(null);
+      setError('start-failed');
     }
     setBusy(false);
   }, [
@@ -213,6 +200,9 @@ export function useLocationHistory(): UseLocationHistory {
     setBusy(true);
     setError(null);
     try {
+      // Flag first: a health check during the awaits below must not see
+      // recording as still wanted and start it again.
+      await setLocationHistoryEnabledFlag(false);
       await stopLocationHistory();
       const persisted = await setLocationHistoryEnabled(false);
       // Keep the headless flag matching what actually persisted: if the

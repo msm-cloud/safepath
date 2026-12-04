@@ -4,6 +4,7 @@ import * as TaskManager from 'expo-task-manager';
 
 import { hasStartedBackgroundLocationTask } from '@/lib/location';
 import { maybeRecordHistoryPoint } from '@/lib/location-history';
+import { type ForegroundServiceText, locationService } from '@/lib/location-service';
 import { supabase } from '@/lib/supabase';
 
 // Consent-based live location sharing — the device half. The student
@@ -89,11 +90,6 @@ export type StartLiveSharingResult =
   | { ok: true; sessionId: string }
   | { ok: false; reason: 'already-active-elsewhere' | 'error'; message?: string };
 
-type ForegroundServiceText = {
-  notificationTitle: string;
-  notificationBody: string;
-};
-
 // Foreground-mode watcher subscription (null unless a foreground-mode
 // session is currently running in this JS context). Background mode uses
 // the OS task instead and leaves this null.
@@ -116,6 +112,10 @@ let foregroundWatchGeneration = 0;
 // been auto-unregistered). On a fresh process we therefore treat tracking
 // as NOT active until we've re-issued startLocationUpdatesAsync ourselves.
 let trackingStartedThisProcess = false;
+
+// The text the OS task is running with, for putting the service back (null
+// unless background mode is running in this process).
+let backgroundText: ForegroundServiceText | null = null;
 
 async function getStoredSessionId(): Promise<string | null> {
   try {
@@ -331,13 +331,16 @@ async function startForegroundWatch(): Promise<void> {
   console.log('[live-sharing] foreground watcher subscribed');
 }
 
-async function stopBackgroundTask(): Promise<void> {
-  if (await hasStartedBackgroundLocationTask(LIVE_SHARING_TASK)) {
-    try {
-      await Location.stopLocationUpdatesAsync(LIVE_SHARING_TASK);
-    } catch (err) {
-      console.warn('[live-sharing] failed to stop location task:', err);
-    }
+// Resolves true if the OS task was unregistered.
+async function stopBackgroundTask(): Promise<boolean> {
+  backgroundText = null;
+  if (!(await hasStartedBackgroundLocationTask(LIVE_SHARING_TASK))) return false;
+  try {
+    await Location.stopLocationUpdatesAsync(LIVE_SHARING_TASK);
+    return true;
+  } catch (err) {
+    console.warn('[live-sharing] failed to stop location task:', err);
+    return false;
   }
 }
 
@@ -353,6 +356,33 @@ export async function isLiveSharingActive(): Promise<boolean> {
   return hasStartedBackgroundLocationTask(LIVE_SHARING_TASK);
 }
 
+async function startBackgroundTask(text: ForegroundServiceText): Promise<void> {
+  await stopBackgroundTask();
+  await Location.startLocationUpdatesAsync(LIVE_SHARING_TASK, {
+    accuracy: LIVE_SHARING_ACCURACY,
+    timeInterval: PING_INTERVAL_MS,
+    // Time-based only — see PING_INTERVAL_MS. 0 disables the distance filter.
+    distanceInterval: 0,
+    // Android: allow the OS to batch background deliveries to cut wake-ups.
+    deferredUpdatesInterval: DEFERRED_UPDATE_MS,
+    // iOS: show the blue "app is using your location" pill — same
+    // visible-tracking principle as the Android foreground notification.
+    showsBackgroundLocationIndicator: true,
+    pausesUpdatesAutomatically: false,
+    foregroundService: {
+      notificationTitle: text.notificationTitle,
+      notificationBody: text.notificationBody,
+      notificationColor: '#2f95dc',
+    },
+  });
+  backgroundText = text;
+  const started = await hasStartedBackgroundLocationTask(LIVE_SHARING_TASK);
+  console.log(
+    `[live-sharing] startLocationUpdatesAsync resolved — hasStarted=${started} ` +
+      `interval=${PING_INTERVAL_MS}ms deferred=${DEFERRED_UPDATE_MS}ms distance=0`
+  );
+}
+
 // Registers whichever delivery path `mode` calls for. Idempotent — clears
 // the other path first, so switching modes (e.g. the user grants "Allow
 // all the time" later) is a clean handover.
@@ -364,29 +394,7 @@ async function startTracking(
   console.log(`[live-sharing] startTracking mode=${mode} session=${sessionId}`);
   if (mode === 'background') {
     await stopForegroundWatch();
-    await stopBackgroundTask();
-    await Location.startLocationUpdatesAsync(LIVE_SHARING_TASK, {
-      accuracy: LIVE_SHARING_ACCURACY,
-      timeInterval: PING_INTERVAL_MS,
-      // Time-based only — see PING_INTERVAL_MS. 0 disables the distance filter.
-      distanceInterval: 0,
-      // Android: allow the OS to batch background deliveries to cut wake-ups.
-      deferredUpdatesInterval: DEFERRED_UPDATE_MS,
-      // iOS: show the blue "app is using your location" pill — same
-      // visible-tracking principle as the Android foreground notification.
-      showsBackgroundLocationIndicator: true,
-      pausesUpdatesAutomatically: false,
-      foregroundService: {
-        notificationTitle: text.notificationTitle,
-        notificationBody: text.notificationBody,
-        notificationColor: '#2f95dc',
-      },
-    });
-    const started = await hasStartedBackgroundLocationTask(LIVE_SHARING_TASK);
-    console.log(
-      `[live-sharing] startLocationUpdatesAsync resolved — hasStarted=${started} ` +
-        `interval=${PING_INTERVAL_MS}ms deferred=${DEFERRED_UPDATE_MS}ms distance=0`
-    );
+    await startBackgroundTask(text);
   } else {
     await stopBackgroundTask();
     await startForegroundWatch();
@@ -428,10 +436,11 @@ export async function startLiveSharing(params: {
     };
   }
 
-  await setStoredSessionId(data.id);
-
   try {
-    await startTracking(params.mode, data.id, params.foregroundServiceText);
+    await locationService.startLive(async () => {
+      await setStoredSessionId(data.id);
+      await startTracking(params.mode, data.id, params.foregroundServiceText);
+    });
   } catch (err) {
     // Roll the session back so the DB doesn't show an active session with
     // no device actually reporting (e.g. location services disabled at the
@@ -448,6 +457,10 @@ export async function startLiveSharing(params: {
   return { ok: true, sessionId: data.id };
 }
 
+// History restarts after a stop unless this says not to (sign-out and
+// account deletion, where recording is about to be torn down too).
+type StopOptions = { resumeHistory: boolean };
+
 // Flips the session inactive, THEN tears down the device tracking — in
 // that order on purpose. If the DB update fails (transient network), we
 // return { ok: false } WITHOUT having stopped anything: the session is
@@ -455,7 +468,10 @@ export async function startLiveSharing(params: {
 // and lets the user retry, rather than the reconcile path later finding a
 // still-active session with no task and silently resuming tracking the
 // user meant to stop.
-export async function stopLiveSharing(sessionId?: string | null): Promise<{ ok: boolean }> {
+export async function stopLiveSharing(
+  sessionId?: string | null,
+  options?: StopOptions
+): Promise<{ ok: boolean }> {
   const idToClose = sessionId ?? (await getStoredSessionId());
 
   if (idToClose) {
@@ -471,7 +487,7 @@ export async function stopLiveSharing(sessionId?: string | null): Promise<{ ok: 
 
   // DB is now inactive (or there was no session at all) — safe to stop the
   // device.
-  await stopLiveSharingOnDevice();
+  await stopLiveSharingOnDevice(options);
   return { ok: true };
 }
 
@@ -480,7 +496,13 @@ export async function stopLiveSharing(sessionId?: string | null): Promise<{ ok: 
 // signed-in account can't (or shouldn't) close the session — a sign-out
 // whose DB update failed, or a guardian on a device that still holds a
 // task left behind by a previously signed-in student.
-export async function stopLiveSharingOnDevice(): Promise<void> {
+export function stopLiveSharingOnDevice(
+  options: StopOptions = { resumeHistory: true }
+): Promise<void> {
+  return locationService.stopLive(options);
+}
+
+async function stopTracking(): Promise<boolean> {
   // Clear the stored id BEFORE tearing the watchers down: a location fix
   // that fires during the awaits below then resolves to "no session" and
   // is dropped in writeCurrentSessionPoint, rather than racing an insert
@@ -488,9 +510,19 @@ export async function stopLiveSharingOnDevice(): Promise<void> {
   // but that's the log noise we're removing).
   await setStoredSessionId(null);
   await stopForegroundWatch();
-  await stopBackgroundTask();
+  const unregistered = await stopBackgroundTask();
   trackingStartedThisProcess = false;
+  return unregistered;
 }
+
+locationService.setLive({
+  isActive: isLiveSharingActive,
+  usesService: async () => backgroundText !== null && (await isLiveSharingActive()),
+  stop: stopTracking,
+  restart: async () => {
+    if (backgroundText) await startBackgroundTask(backgroundText);
+  },
+});
 
 // Re-attach tracking to a session the DB still reports as active (app was
 // killed and reopened, or the OS cleared the task / the foreground
@@ -500,6 +532,8 @@ export async function resumeLiveSharing(params: {
   mode: LiveSharingMode;
   foregroundServiceText: ForegroundServiceText;
 }): Promise<void> {
-  await setStoredSessionId(params.sessionId);
-  await startTracking(params.mode, params.sessionId, params.foregroundServiceText);
+  await locationService.startLive(async () => {
+    await setStoredSessionId(params.sessionId);
+    await startTracking(params.mode, params.sessionId, params.foregroundServiceText);
+  });
 }
