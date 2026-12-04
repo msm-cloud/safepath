@@ -152,9 +152,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // block the sign-out itself.
   const signOut = async () => {
     try {
-      const { ok } = await stopLiveSharing();
+      const { ok } = await stopLiveSharing(null, { resumeHistory: false });
       // Couldn't close the session (e.g. offline) — still stop the device.
-      if (!ok) await stopLiveSharingOnDevice();
+      if (!ok) await stopLiveSharingOnDevice({ resumeHistory: false });
     } catch (err) {
       console.warn('[auth] live-sharing teardown on sign-out failed:', err);
     }
@@ -173,7 +173,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (result !== 'deleted') return result;
 
     try {
-      await stopLiveSharingOnDevice();
+      await stopLiveSharingOnDevice({ resumeHistory: false });
     } catch (err) {
       console.warn('[auth] live-sharing teardown on account deletion failed:', err);
     }
