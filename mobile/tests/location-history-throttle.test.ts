@@ -6,6 +6,7 @@ import { describe, it } from 'node:test';
 
 import {
   isSnapshotDue,
+  recordSnapshotIfDue,
   SNAPSHOT_INTERVAL_MS,
   snapshotTime,
 } from '../lib/location-history-throttle.ts';
@@ -49,5 +50,83 @@ describe('isSnapshotDue', () => {
 
   it('skips an older fix delivered after a newer one', () => {
     assert.equal(isSnapshotDue(T0 - MIN, T0), false);
+  });
+});
+
+describe('recordSnapshotIfDue', () => {
+  function makeStore(save: () => Promise<boolean>) {
+    let last = 0;
+    return {
+      getLast: async () => last,
+      setLast: async (time: number) => {
+        last = time;
+      },
+      save,
+    };
+  }
+
+  it('keeps the stamp after a save', async () => {
+    const store = makeStore(async () => true);
+    await recordSnapshotIfDue(T0, store);
+    assert.equal(await store.getLast(), T0);
+  });
+
+  it('lets the next fix retry after a failed save', async () => {
+    const results = [false, true];
+    let saves = 0;
+    const store = makeStore(async () => {
+      saves += 1;
+      return results.shift() ?? false;
+    });
+    await recordSnapshotIfDue(T0, store);
+    assert.equal(await store.getLast(), 0);
+    await recordSnapshotIfDue(T0 + 30 * 1000, store);
+    assert.equal(await store.getLast(), T0 + 30 * 1000);
+    assert.equal(saves, 2);
+  });
+
+  it('takes the stamp back when the save throws', async () => {
+    const store = makeStore(async () => {
+      throw new Error('offline');
+    });
+    await assert.rejects(recordSnapshotIfDue(T0, store));
+    assert.equal(await store.getLast(), 0);
+  });
+
+  it('leaves a newer stamp alone when an older save fails', async () => {
+    const newer = T0 + 10 * MIN;
+    const store = makeStore(async () => {
+      await store.setLast(newer);
+      return false;
+    });
+    await recordSnapshotIfDue(T0, store);
+    assert.equal(await store.getLast(), newer);
+  });
+
+  it('does not save while a save for the same snapshot is running', async () => {
+    let finish: (saved: boolean) => void = () => {};
+    let saves = 0;
+    const store = makeStore(() => {
+      saves += 1;
+      return new Promise((resolve) => {
+        finish = resolve;
+      });
+    });
+    const first = recordSnapshotIfDue(T0, store);
+    await new Promise((resolve) => setImmediate(resolve));
+    await recordSnapshotIfDue(T0 + 30 * 1000, store);
+    finish(true);
+    await first;
+    assert.equal(saves, 1);
+  });
+
+  it('saves one point per interval from 30-second fixes', async () => {
+    let saves = 0;
+    const store = makeStore(async () => {
+      saves += 1;
+      return true;
+    });
+    for (let t = 0; t < 60 * MIN; t += 30 * 1000) await recordSnapshotIfDue(T0 + t, store);
+    assert.equal(saves, 14);
   });
 });

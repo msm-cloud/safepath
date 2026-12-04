@@ -3,7 +3,11 @@ import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
 
 import { hasStartedBackgroundLocationTask } from '@/lib/location';
-import { isSnapshotDue, SNAPSHOT_INTERVAL_MS, snapshotTime } from '@/lib/location-history-throttle';
+import {
+  FIX_REQUEST_INTERVAL_MS,
+  recordSnapshotIfDue,
+  snapshotTime,
+} from '@/lib/location-history-throttle';
 import { supabase } from '@/lib/supabase';
 
 // Recorded live location ("location history") — the device half. Separate
@@ -129,12 +133,12 @@ async function setLastWriteAt(ts: number): Promise<void> {
   }
 }
 
-async function insertHistoryPoint(location: Location.LocationObject): Promise<void> {
+async function insertHistoryPoint(location: Location.LocationObject): Promise<boolean> {
   const now = Date.now();
   const age = now - location.timestamp;
   if (age > MAX_FIX_AGE_MS || age < -MAX_FIX_FUTURE_SKEW_MS) {
     console.warn(`[location-history] skipped — fix ${Math.round(age / 1000)}s off`);
-    return;
+    return false;
   }
 
   // On a headless relaunch the OS may fire the task before supabase-js has
@@ -146,7 +150,7 @@ async function insertHistoryPoint(location: Location.LocationObject): Promise<vo
   } = await supabase.auth.getSession();
   if (!session) {
     console.warn('[location-history] no auth session yet — skipping this snapshot');
-    return;
+    return false;
   }
 
   const { error } = await supabase.from('location_history_points').insert({
@@ -161,22 +165,25 @@ async function insertHistoryPoint(location: Location.LocationObject): Promise<vo
     console.warn(
       `[location-history] insert failed — code=${error.code ?? '?'} message=${error.message}`
     );
-    return;
+    return false;
   }
   console.log('[location-history] snapshot recorded');
+  return true;
 }
 
 // Throttled write shared by both paths, spaced by fix time (see
-// location-history-throttle.ts). Stamps BEFORE the async insert so two
-// fixes arriving close together (e.g. the live-sharing stream right at the
-// 5-minute boundary) can't both get through. A failed insert just means a
-// gap until the next attempt 5 min later — acceptable for a breadcrumb
-// trail.
+// location-history-throttle.ts).
 async function recordThrottled(location: Location.LocationObject): Promise<void> {
   const fixTime = snapshotTime(location.timestamp, Date.now());
-  if (!isSnapshotDue(fixTime, await getLastWriteAt())) return;
-  await setLastWriteAt(fixTime);
-  await insertHistoryPoint(location);
+  try {
+    await recordSnapshotIfDue(fixTime, {
+      getLast: getLastWriteAt,
+      setLast: setLastWriteAt,
+      save: () => insertHistoryPoint(location),
+    });
+  } catch (err) {
+    console.warn('[location-history] snapshot failed, retrying on the next fix:', err);
+  }
 }
 
 // Called by live-sharing.ts on every live-sharing fix while live sharing
@@ -238,7 +245,7 @@ async function startForegroundHistoryWatch(): Promise<void> {
   const subscription = await Location.watchPositionAsync(
     {
       accuracy: HISTORY_ACCURACY,
-      timeInterval: SNAPSHOT_INTERVAL_MS,
+      timeInterval: FIX_REQUEST_INTERVAL_MS,
       // Time-based only — a stationary person still needs a periodic
       // breadcrumb. 0 disables the distance filter.
       distanceInterval: 0,
@@ -272,7 +279,7 @@ export async function startLocationHistory(
   if (mode === 'background') {
     await Location.startLocationUpdatesAsync(LOCATION_HISTORY_TASK, {
       accuracy: HISTORY_ACCURACY,
-      timeInterval: SNAPSHOT_INTERVAL_MS,
+      timeInterval: FIX_REQUEST_INTERVAL_MS,
       // Time-based only — a stationary person still needs a periodic
       // breadcrumb. 0 disables the distance filter.
       distanceInterval: 0,
