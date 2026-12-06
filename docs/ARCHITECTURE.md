@@ -319,3 +319,28 @@ the others:
   alerts resolved within the last 60 minutes; the latter show as an info banner, not an
   alarm. Dismissals are stored per device (`lib/resolved-alert-banners.ts`), and an alert
   the guardian resolves themselves never shows a banner.
+
+## Offline location uploads
+
+Live sharing and location history points that fail to upload are kept on the phone and sent
+later, oldest first, with their original `recorded_at`.
+
+- **Queue**: `mobile/lib/upload-queue.ts` holds the logic (no Expo or Supabase imports, so
+  it is unit-tested). `mobile/lib/location-upload-queues.ts` keeps two AsyncStorage-backed
+  queues: history (at most 288 points, dropped after the account's keep time) and live
+  sharing (at most 600 points, dropped after 2 hours, when the server deletes them anyway).
+- **When it sends**: on every new fix, before the fix itself, and when the app returns to the
+  foreground (`LocationServiceHealth`). Rows go in batches of 50; a batch never mixes
+  accounts or live sessions.
+- **Failures**: no network, PostgREST connection or JWT errors and Postgres connection-type
+  errors keep the point for later; any other database rejection (RLS, constraint) drops it.
+- **Ownership**: each point stores the account it was recorded under. Offline, when the
+  session can't be refreshed, the last account seen on the device is used. A point is only
+  sent while that same account is signed in; otherwise it is dropped.
+- **Clearing**: both queues on sign-out and account deletion, the history queue when history
+  is turned off, the live queue when live sharing stops.
+- **Keep time**: the longest `retention_hours` across the account's links (24 h by default),
+  the same rule as `purge_expired_location_history()`. Cached on the device each time Home
+  loads, so the headless task needs no network call.
+- **Guardian views**: the app and dashboard move a live marker only for a point newer than
+  the one shown, so a late queued point never moves it backwards.

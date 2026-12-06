@@ -7,6 +7,7 @@ import { useLanguage } from '@/lib/language-context';
 import { getLiveSharingPermission, requestLiveSharingPermissions } from '@/lib/location';
 import {
   type LocationHistoryMode,
+  refreshHistoryKeepHours,
   setLocationHistoryEnabledFlag,
   startLocationHistory,
   stopLocationHistory,
@@ -53,7 +54,8 @@ export type UseLocationHistory = {
 export function useLocationHistory(): UseLocationHistory {
   const { loaded, locationHistoryEnabled, setLocationHistoryEnabled } = useUserSettings();
   const { t } = useLanguage();
-  const { role } = useAuth();
+  const { role, session } = useAuth();
+  const userId = session?.user.id;
   const confirmBackgroundLocation = useBackgroundLocationDisclosure();
   const disclosurePurpose = role === 'guardian' ? 'guardianLocationHistory' : 'locationHistory';
 
@@ -79,6 +81,8 @@ export function useLocationHistory(): UseLocationHistory {
           if (!cancelled) setMode(null);
           return;
         }
+
+        if (userId) void refreshHistoryKeepHours(userId).catch(() => undefined);
 
         // Enabled per the DB. Foreground location is the floor — without it
         // nothing can record, so only a hard 'denied' turns the toggle back
@@ -135,6 +139,7 @@ export function useLocationHistory(): UseLocationHistory {
       setLocationHistoryEnabled,
       notificationTitle,
       notificationBody,
+      userId,
     ])
   );
 

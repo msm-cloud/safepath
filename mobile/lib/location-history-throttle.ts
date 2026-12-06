@@ -33,7 +33,7 @@ export function isSnapshotDue(fixTime: number, lastSnapshotTime: number): boolea
 export type SnapshotStore = {
   getLast: () => Promise<number>;
   setLast: (time: number) => Promise<void>;
-  // Resolves false if nothing was saved.
+  // Resolves false if the point was neither saved nor queued for upload.
   save: () => Promise<boolean>;
 };
 

@@ -153,9 +153,11 @@ export default function LiveSharing() {
           { event: 'INSERT', schema: 'public', table: 'live_locations' },
           (payload) => {
             const row = payload.new as LocationChangeRow;
+            // Points queued offline arrive late; only a newer one moves the marker.
             setShares((prev) =>
               prev.map((s) =>
-                s.sessionId === row.session_id
+                s.sessionId === row.session_id &&
+                (!s.recordedAt || Date.parse(row.recorded_at) > Date.parse(s.recordedAt))
                   ? { ...s, lat: row.lat, lng: row.lng, recordedAt: row.recorded_at }
                   : s
               )
