@@ -8,6 +8,7 @@ import 'react-native-reanimated';
 import AppUpdatePrompts from '@/components/AppUpdatePrompts';
 import { BackgroundLocationDisclosureProvider } from '@/components/BackgroundLocationDisclosure';
 import GuardianPushNotifications from '@/components/GuardianPushNotifications';
+import LocationServiceHealth from '@/components/LocationServiceHealth';
 import ShakeSosListener from '@/components/ShakeSosListener';
 import { AuthProvider, useAuth } from '@/lib/auth-context';
 import { rootRoute } from '@/lib/auth-session';
@@ -107,6 +108,8 @@ function RootLayoutNav() {
           subscription at all) while signed out or while the Settings
           toggle is off — see its own comments. */}
       <ShakeSosListener />
+
+      <LocationServiceHealth />
 
       {/* Guardians only: students never receive alert pushes, so they are
           not asked for notification permission here. */}

@@ -2,8 +2,13 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
 
-import { hasStartedBackgroundLocationTask } from '@/lib/location';
-import { isSnapshotDue, SNAPSHOT_INTERVAL_MS, snapshotTime } from '@/lib/location-history-throttle';
+import { getLiveSharingPermission, hasStartedBackgroundLocationTask } from '@/lib/location';
+import {
+  FIX_REQUEST_INTERVAL_MS,
+  recordSnapshotIfDue,
+  snapshotTime,
+} from '@/lib/location-history-throttle';
+import { type ForegroundServiceText, locationService } from '@/lib/location-service';
 import { supabase } from '@/lib/supabase';
 
 // Recorded live location ("location history") — the device half. Separate
@@ -19,7 +24,7 @@ import { supabase } from '@/lib/supabase';
 //     is NOT also running. Two sub-modes, chosen by the permission the
 //     student granted (same split as live-sharing.ts):
 //       - 'background' ("Allow all the time"): an expo-task-manager task
-//         plus a 5-minute Location.startLocationUpdatesAsync foreground
+//         plus a Location.startLocationUpdatesAsync foreground
 //         service, so snapshots keep coming while the app is closed or the
 //         phone is locked.
 //       - 'foreground' (only "While using the app"):
@@ -32,8 +37,8 @@ import { supabase } from '@/lib/supabase';
 //     foreground service and streams fixes every ~12s; live-sharing.ts
 //     calls maybeRecordHistoryPoint() on each of those, throttled to one
 //     write per 5 min, and this module's own task stays stopped. Avoids a
-//     second persistent notification. use-location-history.ts is the
-//     reconciler that starts/stops the standalone task around that.
+//     second persistent notification. location-service-rules.ts starts and
+//     stops the standalone task around that.
 //
 // UI-agnostic, like live-sharing.ts / sos-trigger.ts — no React, no t().
 // The one piece of user-facing text (the notification) is passed in by the
@@ -129,12 +134,12 @@ async function setLastWriteAt(ts: number): Promise<void> {
   }
 }
 
-async function insertHistoryPoint(location: Location.LocationObject): Promise<void> {
+async function insertHistoryPoint(location: Location.LocationObject): Promise<boolean> {
   const now = Date.now();
   const age = now - location.timestamp;
   if (age > MAX_FIX_AGE_MS || age < -MAX_FIX_FUTURE_SKEW_MS) {
     console.warn(`[location-history] skipped — fix ${Math.round(age / 1000)}s off`);
-    return;
+    return false;
   }
 
   // On a headless relaunch the OS may fire the task before supabase-js has
@@ -146,7 +151,7 @@ async function insertHistoryPoint(location: Location.LocationObject): Promise<vo
   } = await supabase.auth.getSession();
   if (!session) {
     console.warn('[location-history] no auth session yet — skipping this snapshot');
-    return;
+    return false;
   }
 
   const { error } = await supabase.from('location_history_points').insert({
@@ -161,22 +166,25 @@ async function insertHistoryPoint(location: Location.LocationObject): Promise<vo
     console.warn(
       `[location-history] insert failed — code=${error.code ?? '?'} message=${error.message}`
     );
-    return;
+    return false;
   }
   console.log('[location-history] snapshot recorded');
+  return true;
 }
 
 // Throttled write shared by both paths, spaced by fix time (see
-// location-history-throttle.ts). Stamps BEFORE the async insert so two
-// fixes arriving close together (e.g. the live-sharing stream right at the
-// 5-minute boundary) can't both get through. A failed insert just means a
-// gap until the next attempt 5 min later — acceptable for a breadcrumb
-// trail.
+// location-history-throttle.ts).
 async function recordThrottled(location: Location.LocationObject): Promise<void> {
   const fixTime = snapshotTime(location.timestamp, Date.now());
-  if (!isSnapshotDue(fixTime, await getLastWriteAt())) return;
-  await setLastWriteAt(fixTime);
-  await insertHistoryPoint(location);
+  try {
+    await recordSnapshotIfDue(fixTime, {
+      getLast: getLastWriteAt,
+      setLast: setLastWriteAt,
+      save: () => insertHistoryPoint(location),
+    });
+  } catch (err) {
+    console.warn('[location-history] snapshot failed, retrying on the next fix:', err);
+  }
 }
 
 // Called by live-sharing.ts on every live-sharing fix while live sharing
@@ -217,10 +225,13 @@ export async function isLocationHistoryActive(mode?: LocationHistoryMode): Promi
   return true;
 }
 
-type ForegroundServiceText = {
-  notificationTitle: string;
-  notificationBody: string;
-};
+// The translated notification text for restarts that no screen asked for.
+// Set by LocationServiceHealth, which is mounted for the whole UI lifetime.
+let notificationText: ForegroundServiceText | null = null;
+
+export function setLocationHistoryNotificationText(text: ForegroundServiceText): void {
+  notificationText = text;
+}
 
 async function stopForegroundHistoryWatch(): Promise<void> {
   // Invalidate any startForegroundHistoryWatch still in flight, as well as
@@ -238,7 +249,7 @@ async function startForegroundHistoryWatch(): Promise<void> {
   const subscription = await Location.watchPositionAsync(
     {
       accuracy: HISTORY_ACCURACY,
-      timeInterval: SNAPSHOT_INTERVAL_MS,
+      timeInterval: FIX_REQUEST_INTERVAL_MS,
       // Time-based only — a stationary person still needs a periodic
       // breadcrumb. 0 disables the distance filter.
       distanceInterval: 0,
@@ -263,16 +274,16 @@ async function startForegroundHistoryWatch(): Promise<void> {
 // Starts whichever delivery path `mode` calls for. Clears the other path
 // first, so switching modes (the user grants "Allow all the time" later,
 // or Android downgrades it) is a clean handover.
-export async function startLocationHistory(
+async function startTracking(
   mode: LocationHistoryMode,
   text: ForegroundServiceText
 ): Promise<void> {
-  await stopLocationHistory();
+  await stopTracking();
 
   if (mode === 'background') {
     await Location.startLocationUpdatesAsync(LOCATION_HISTORY_TASK, {
       accuracy: HISTORY_ACCURACY,
-      timeInterval: SNAPSHOT_INTERVAL_MS,
+      timeInterval: FIX_REQUEST_INTERVAL_MS,
       // Time-based only — a stationary person still needs a periodic
       // breadcrumb. 0 disables the distance filter.
       distanceInterval: 0,
@@ -293,20 +304,57 @@ export async function startLocationHistory(
 
   trackingStartedThisProcess = true;
   activeMode = mode;
+  locationService.noteStarted();
   console.log(`[location-history] standalone tracking started (${mode})`);
 }
 
-export async function stopLocationHistory(): Promise<void> {
+// Resolves true if an OS task was unregistered.
+async function stopTracking(): Promise<boolean> {
+  let unregistered = false;
   await stopForegroundHistoryWatch();
   if (await hasStartedBackgroundLocationTask(LOCATION_HISTORY_TASK)) {
     try {
       await Location.stopLocationUpdatesAsync(LOCATION_HISTORY_TASK);
+      unregistered = true;
     } catch (err) {
       console.warn('[location-history] failed to stop task:', err);
     }
   }
   trackingStartedThisProcess = false;
   activeMode = null;
+  return unregistered;
+}
+
+async function restartTracking(): Promise<void> {
+  if (!notificationText) return;
+  const permission = await getLiveSharingPermission();
+  if (permission === 'denied') return;
+  await startTracking(permission === 'granted' ? 'background' : 'foreground', notificationText);
+}
+
+locationService.setHistory({
+  isWanted: getEnabledFlag,
+  isActive: () => isLocationHistoryActive(),
+  usesService: async () =>
+    activeMode === 'background' && (await isLocationHistoryActive('background')),
+  stop: stopTracking,
+  restart: restartTracking,
+});
+
+// No-op if already recording in `mode`, or while live sharing is carrying
+// history through the piggyback path.
+export function startLocationHistory(
+  mode: LocationHistoryMode,
+  text: ForegroundServiceText
+): Promise<void> {
+  return locationService.startHistory(async () => {
+    if (await isLocationHistoryActive(mode)) return;
+    await startTracking(mode, text);
+  });
+}
+
+export function stopLocationHistory(): Promise<void> {
+  return locationService.stopHistory();
 }
 
 // Sign-out teardown: stops recording and forgets this account's headless
@@ -315,11 +363,12 @@ export async function stopLocationHistory(): Promise<void> {
 // timestamp. profiles.location_history_enabled is left alone — it's the
 // account's own preference and resumes wherever that account signs in.
 export async function resetLocationHistoryOnDevice(): Promise<void> {
-  await stopLocationHistory();
+  // Cleared before the stop so a health check can't start it again.
   try {
     await AsyncStorage.multiRemove([ENABLED_KEY, LAST_WRITE_KEY]);
   } catch {
     // Non-fatal — the next account's hook re-syncs the enabled flag from
     // its own profile on first focus.
   }
+  await stopLocationHistory();
 }
