@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
 
+import { devLog } from '@/lib/dev-log';
 import { getLiveSharingPermission, hasStartedBackgroundLocationTask } from '@/lib/location';
 import {
   FIX_REQUEST_INTERVAL_MS,
@@ -264,7 +265,7 @@ export async function maybeRecordHistoryPoint(location: Location.LocationObject)
   await recordThrottled(location);
 }
 
-console.log(`[location-history] module loaded — registering task ${LOCATION_HISTORY_TASK}`);
+devLog(`[location-history] module loaded — registering task ${LOCATION_HISTORY_TASK}`);
 
 TaskManager.defineTask(LOCATION_HISTORY_TASK, async ({ data, error }) => {
   if (error) {
@@ -332,11 +333,11 @@ async function startForegroundHistoryWatch(): Promise<void> {
     // watchPositionAsync was resolving — this subscription is already
     // orphaned, drop it instead of installing it.
     subscription.remove();
-    console.log('[location-history] foreground watcher discarded (superseded before it resolved)');
+    devLog('[location-history] foreground watcher discarded (superseded before it resolved)');
     return;
   }
   foregroundSubscription = subscription;
-  console.log('[location-history] foreground watcher subscribed');
+  devLog('[location-history] foreground watcher subscribed');
 }
 
 // Starts whichever delivery path `mode` calls for. Clears the other path
