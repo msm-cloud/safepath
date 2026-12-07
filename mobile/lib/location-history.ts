@@ -8,8 +8,16 @@ import {
   recordSnapshotIfDue,
   snapshotTime,
 } from '@/lib/location-history-throttle';
+import { historyKeepHours } from '@/lib/location-history-retention';
 import { type ForegroundServiceText, locationService } from '@/lib/location-service';
+import {
+  type HistoryPayload,
+  historyUploadQueue,
+  resolveUploadUser,
+  setHistoryKeepHours,
+} from '@/lib/location-upload-queues';
 import { supabase } from '@/lib/supabase';
+import { type QueuedPoint, type UploadOutcome, uploadErrorOutcome } from '@/lib/upload-queue';
 
 // Recorded live location ("location history") — the device half. Separate
 // feature from live-sharing.ts: this records one coarse location snapshot
@@ -110,6 +118,8 @@ export async function setLocationHistoryEnabledFlag(enabled: boolean): Promise<v
       await AsyncStorage.setItem(ENABLED_KEY, '1');
     } else {
       await AsyncStorage.removeItem(ENABLED_KEY);
+      // Turning history off also discards what was recorded but not yet sent.
+      await historyUploadQueue.clear();
     }
   } catch {
     // Non-fatal — the DB column is the real source of truth; worst case a
@@ -134,7 +144,40 @@ async function setLastWriteAt(ts: number): Promise<void> {
   }
 }
 
-async function insertHistoryPoint(location: Location.LocationObject): Promise<boolean> {
+type HistoryPoint = QueuedPoint<HistoryPayload>;
+
+async function sendHistoryBatch(batch: HistoryPoint[]): Promise<UploadOutcome> {
+  const { error } = await supabase.from('location_history_points').insert(
+    batch.map((point) => ({
+      user_id: point.userId,
+      lat: point.payload.lat,
+      lng: point.payload.lng,
+      recorded_at: new Date(point.recordedAt).toISOString(),
+    }))
+  );
+  if (!error) return 'sent';
+  const outcome = uploadErrorOutcome(error.code);
+  console.warn(
+    `[location-history] upload of ${batch.length} failed (${outcome}) — ` +
+      `code=${error.code || '?'} message=${error.message}`
+  );
+  return outcome;
+}
+
+// Sends queued points first so they reach the server in time order.
+// Resolves the number still waiting.
+async function flushHistoryQueue(userId: string): Promise<number> {
+  const { sent, dropped, remaining } = await historyUploadQueue.flush(userId, sendHistoryBatch);
+  if (sent > 0 || dropped > 0) {
+    console.log(
+      `[location-history] queue: ${sent} uploaded, ${dropped} dropped, ${remaining} waiting`
+    );
+  }
+  return remaining;
+}
+
+// Resolves true once the point is on the server or queued for it.
+async function saveHistoryPoint(location: Location.LocationObject): Promise<boolean> {
   const now = Date.now();
   const age = now - location.timestamp;
   if (age > MAX_FIX_AGE_MS || age < -MAX_FIX_FUTURE_SKEW_MS) {
@@ -142,34 +185,59 @@ async function insertHistoryPoint(location: Location.LocationObject): Promise<bo
     return false;
   }
 
-  // On a headless relaunch the OS may fire the task before supabase-js has
-  // rehydrated its persisted session; without a session the insert goes
-  // out unauthenticated and RLS (to authenticated) rejects it. Bail and
-  // let the next tick retry, same as live-sharing.ts's task.
-  const {
-    data: { session },
-  } = await supabase.auth.getSession();
-  if (!session) {
-    console.warn('[location-history] no auth session yet — skipping this snapshot');
+  const user = await resolveUploadUser();
+  if (!user) {
+    console.warn('[location-history] no signed-in account on this device — skipping');
     return false;
   }
 
-  const { error } = await supabase.from('location_history_points').insert({
-    user_id: session.user.id,
-    lat: location.coords.latitude,
-    lng: location.coords.longitude,
-    // Stamp from the fix's own time, clamped to now (never a future time).
-    recorded_at: new Date(Math.min(location.timestamp, now)).toISOString(),
-  });
+  const point: HistoryPoint = {
+    userId: user.userId,
+    group: user.userId,
+    // The fix's own time, never a future one.
+    recordedAt: Math.min(location.timestamp, now),
+    payload: { lat: location.coords.latitude, lng: location.coords.longitude },
+  };
 
-  if (error) {
-    console.warn(
-      `[location-history] insert failed — code=${error.code ?? '?'} message=${error.message}`
-    );
-    return false;
+  // Without a session the insert would go out unauthenticated and be
+  // rejected, so the point waits in the queue instead.
+  if (user.signedIn && (await flushHistoryQueue(user.userId)) === 0) {
+    const outcome = await sendHistoryBatch([point]);
+    if (outcome === 'sent') {
+      console.log('[location-history] snapshot recorded');
+      return true;
+    }
+    if (outcome === 'drop') return false;
   }
-  console.log('[location-history] snapshot recorded');
+
+  await historyUploadQueue.enqueue(point);
+  console.log('[location-history] snapshot queued for upload');
   return true;
+}
+
+// Caches how long the server keeps this account's points, so the headless
+// task can drop queued points older than that without a network call.
+// Keeps the previous value if the read fails.
+export async function refreshHistoryKeepHours(userId: string): Promise<void> {
+  const { data, error } = await supabase
+    .from('location_history_retention')
+    .select('retention_hours')
+    .or(
+      `and(user_id.eq.${userId},recorded_by_role.eq.user),` +
+        `and(guardian_id.eq.${userId},recorded_by_role.eq.guardian)`
+    );
+  if (error || !data) return;
+  await setHistoryKeepHours(historyKeepHours(data));
+}
+
+// Sends whatever is queued, e.g. when the app comes back to the foreground.
+export async function flushHistoryUploads(): Promise<void> {
+  try {
+    const user = await resolveUploadUser();
+    if (user?.signedIn) await flushHistoryQueue(user.userId);
+  } catch (err) {
+    console.warn('[location-history] queue flush failed:', err);
+  }
 }
 
 // Throttled write shared by both paths, spaced by fix time (see
@@ -180,7 +248,7 @@ async function recordThrottled(location: Location.LocationObject): Promise<void>
     await recordSnapshotIfDue(fixTime, {
       getLast: getLastWriteAt,
       setLast: setLastWriteAt,
-      save: () => insertHistoryPoint(location),
+      save: () => saveHistoryPoint(location),
     });
   } catch (err) {
     console.warn('[location-history] snapshot failed, retrying on the next fix:', err);

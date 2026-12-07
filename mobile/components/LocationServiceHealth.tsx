@@ -3,7 +3,8 @@ import { AppState } from 'react-native';
 
 import { useAuth } from '@/lib/auth-context';
 import { useLanguage } from '@/lib/language-context';
-import { setLocationHistoryNotificationText } from '@/lib/location-history';
+import { flushLiveUploads } from '@/lib/live-sharing';
+import { flushHistoryUploads, setLocationHistoryNotificationText } from '@/lib/location-history';
 import { checkLocationService } from '@/lib/location-service';
 import { translations } from '@/lib/translations';
 
@@ -17,7 +18,8 @@ const SERVICE_TITLES = [
 const CHECK_DELAY_MS = 2000;
 
 // Checks on every return to the app, on any screen, that the location
-// service is really running. Renders nothing.
+// service is really running, and sends any queued location points.
+// Renders nothing.
 export default function LocationServiceHealth() {
   const { session } = useAuth();
   const { t } = useLanguage();
@@ -40,7 +42,12 @@ export default function LocationServiceHealth() {
     };
     const schedule = () => {
       cancel();
-      timer = setTimeout(() => void checkLocationService(SERVICE_TITLES), CHECK_DELAY_MS);
+      timer = setTimeout(() => {
+        void checkLocationService(SERVICE_TITLES);
+        // Points that couldn't be sent while the phone was asleep or offline.
+        void flushHistoryUploads();
+        void flushLiveUploads();
+      }, CHECK_DELAY_MS);
     };
 
     if (AppState.currentState === 'active') schedule();

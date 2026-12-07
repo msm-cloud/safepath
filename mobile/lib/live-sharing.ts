@@ -5,7 +5,9 @@ import * as TaskManager from 'expo-task-manager';
 import { hasStartedBackgroundLocationTask } from '@/lib/location';
 import { maybeRecordHistoryPoint } from '@/lib/location-history';
 import { type ForegroundServiceText, locationService } from '@/lib/location-service';
+import { type LivePayload, liveUploadQueue, resolveUploadUser } from '@/lib/location-upload-queues';
 import { supabase } from '@/lib/supabase';
+import { type QueuedPoint, type UploadOutcome, uploadErrorOutcome } from '@/lib/upload-queue';
 
 // Consent-based live location sharing — the device half. The student
 // toggles this on from the Home screen (app/(tabs)/index.tsx via
@@ -172,37 +174,87 @@ async function writeLocationPoint(
   // notification.
   void maybeRecordHistoryPoint(location);
 
-  const insertStartedAt = Date.now();
-  const { data, error } = await supabase
-    .from('live_locations')
-    .insert({
-      session_id: sessionId,
-      lat: location.coords.latitude,
-      lng: location.coords.longitude,
-      // Stamp from the fix's own time, not server now() — a slightly
-      // deferred delivery should reflect the real age of the position. But
-      // never store a future time (small clock jitter), so clamp to now.
-      recorded_at: new Date(Math.min(location.timestamp, now)).toISOString(),
-    })
-    .select('id')
-    .single();
-
-  if (error) {
-    // Most likely causes: the session was flipped inactive elsewhere (RLS
-    // WITH CHECK then rejects the insert), or the access token needs a
-    // refresh. Log and let the next tick retry — the visible toggle, not
-    // this write, is what the user is relying on.
-    console.warn(
-      `[live-sharing] INSERT FAILED after ${Date.now() - insertStartedAt}ms — ` +
-        `code=${error.code ?? '?'} message=${error.message} ` +
-        `details=${error.details ?? '-'} hint=${error.hint ?? '-'}`
-    );
+  const user = await resolveUploadUser();
+  if (!user) {
+    console.warn('[live-sharing] no signed-in account on this device — dropping fix');
     return;
   }
 
-  console.log(
-    `[live-sharing] INSERT OK id=${data?.id ?? '?'} in ${Date.now() - insertStartedAt}ms`
+  const point: LivePoint = {
+    userId: user.userId,
+    group: sessionId,
+    // The fix's own time, not server now(): a deferred delivery should show
+    // the real age of the position. Never a future time (clock jitter).
+    recordedAt: Math.min(location.timestamp, now),
+    payload: { sessionId, lat: location.coords.latitude, lng: location.coords.longitude },
+  };
+
+  // Queued points go first so the guardian's map only ever moves forward.
+  // Without a session the insert would be rejected, so the point waits.
+  if (user.signedIn && (await flushLiveQueue(user.userId)) === 0) {
+    const outcome = await sendLiveBatch([point]);
+    if (outcome !== 'retry') return;
+  }
+
+  try {
+    await liveUploadQueue.enqueue(point);
+    console.log(`[live-sharing] point queued for upload, session ${sessionId}`);
+  } catch (err) {
+    console.warn('[live-sharing] could not queue point:', err);
+  }
+}
+
+type LivePoint = QueuedPoint<LivePayload>;
+
+async function sendLiveBatch(batch: LivePoint[]): Promise<UploadOutcome> {
+  // Batches never mix sessions (see QueuedPoint.group). Points for a
+  // session that is no longer the one running would only be rejected.
+  const { sessionId } = batch[0].payload;
+  if ((await getStoredSessionId()) !== sessionId) return 'drop';
+
+  const insertStartedAt = Date.now();
+  const { error } = await supabase.from('live_locations').insert(
+    batch.map((point) => ({
+      session_id: point.payload.sessionId,
+      lat: point.payload.lat,
+      lng: point.payload.lng,
+      recorded_at: new Date(point.recordedAt).toISOString(),
+    }))
   );
+
+  if (error) {
+    // RLS rejects a session flipped inactive elsewhere ('drop'); no network
+    // or an expired token is worth another try ('retry').
+    const outcome = uploadErrorOutcome(error.code);
+    console.warn(
+      `[live-sharing] INSERT FAILED (${outcome}) after ${Date.now() - insertStartedAt}ms — ` +
+        `rows=${batch.length} code=${error.code || '?'} message=${error.message} ` +
+        `details=${error.details ?? '-'} hint=${error.hint ?? '-'}`
+    );
+    return outcome;
+  }
+
+  console.log(`[live-sharing] INSERT OK rows=${batch.length} in ${Date.now() - insertStartedAt}ms`);
+  return 'sent';
+}
+
+// Resolves the number of points still waiting.
+async function flushLiveQueue(userId: string): Promise<number> {
+  const { sent, dropped, remaining } = await liveUploadQueue.flush(userId, sendLiveBatch);
+  if (sent > 0 || dropped > 0) {
+    console.log(`[live-sharing] queue: ${sent} uploaded, ${dropped} dropped, ${remaining} waiting`);
+  }
+  return remaining;
+}
+
+// Sends whatever is queued, e.g. when the app comes back to the foreground.
+export async function flushLiveUploads(): Promise<void> {
+  try {
+    const user = await resolveUploadUser();
+    if (user?.signedIn) await flushLiveQueue(user.userId);
+  } catch (err) {
+    console.warn('[live-sharing] queue flush failed:', err);
+  }
 }
 
 // Resolve the session to write to at delivery time, from AsyncStorage —
@@ -274,20 +326,20 @@ TaskManager.defineTask(LIVE_SHARING_TASK, async ({ data, error }) => {
   }
 
   // On a headless relaunch the OS may fire this before supabase-js has
-  // rehydrated its persisted session from AsyncStorage. getSession()
-  // awaits that recovery; without it the insert below can go out with only
-  // the anon key and be rejected by RLS (the policy is `to authenticated`),
-  // silently losing the point. Bail and let the next tick retry once the
-  // session is available.
+  // rehydrated its persisted session, and offline it can't refresh an
+  // expired one. writeLocationPoint queues the fix in that case instead of
+  // sending it unauthenticated.
   const {
     data: { session },
   } = await supabase.auth.getSession();
-  if (!session) {
-    console.warn('[live-sharing] no auth session yet in background task — skipping this batch');
-    return;
+  if (session) {
+    const tokenTtlS = session.expires_at
+      ? session.expires_at - Math.round(Date.now() / 1000)
+      : null;
+    console.log(`[live-sharing] TASK: auth session present (token ttl ${tokenTtlS ?? '?'}s)`);
+  } else {
+    console.warn('[live-sharing] TASK: no auth session — fix will be queued');
   }
-  const tokenTtlS = session.expires_at ? session.expires_at - Math.round(Date.now() / 1000) : null;
-  console.log(`[live-sharing] TASK: auth session present (token ttl ${tokenTtlS ?? '?'}s)`);
 
   // Only the most recent fix matters — guardians see current position, not
   // a trail, and the 2h cleanup job would purge a dense trail anyway.
@@ -509,6 +561,12 @@ async function stopTracking(): Promise<boolean> {
   // against a session that is no longer ours to write to (RLS rejects it,
   // but that's the log noise we're removing).
   await setStoredSessionId(null);
+  try {
+    // Points for the stopped session would only be rejected by RLS.
+    await liveUploadQueue.clear();
+  } catch (err) {
+    console.warn('[live-sharing] could not clear the upload queue:', err);
+  }
   await stopForegroundWatch();
   const unregistered = await stopBackgroundTask();
   trackingStartedThisProcess = false;

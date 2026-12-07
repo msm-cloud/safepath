@@ -20,6 +20,7 @@ import { requestAccountDeletion } from '@/lib/delete-account';
 import { stopLiveSharing, stopLiveSharingOnDevice } from '@/lib/live-sharing';
 import { profileCache } from '@/lib/device-profile-cache';
 import { resetLocationHistoryOnDevice } from '@/lib/location-history';
+import { clearLocationUploads } from '@/lib/location-upload-queues';
 import { unregisterPushToken } from '@/lib/push-notifications';
 import {
   personaMatchesRole,
@@ -70,14 +71,19 @@ async function fetchRole(userId: string): Promise<ProfileRole | null> {
 }
 
 // Stops location history and clears the offline copies of the previous
-// user's contacts, name and preferences. Best-effort.
+// user's contacts, name, preferences and unsent location points.
+// Best-effort.
 async function tearDownDevice(): Promise<void> {
   try {
     await resetLocationHistoryOnDevice();
   } catch (err) {
     console.warn('[auth] location-history teardown failed:', err);
   }
-  const cleared = await Promise.allSettled([clearSosContactsCache(), profileCache.clear()]);
+  const cleared = await Promise.allSettled([
+    clearSosContactsCache(),
+    profileCache.clear(),
+    clearLocationUploads(),
+  ]);
   for (const result of cleared) {
     if (result.status === 'rejected') {
       console.warn('[auth] offline cache clear failed:', result.reason);
