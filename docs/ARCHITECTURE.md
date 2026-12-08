@@ -344,3 +344,19 @@ later, oldest first, with their original `recorded_at`.
   loads, so the headless task needs no network call.
 - **Guardian views**: the app and dashboard move a live marker only for a point newer than
   the one shown, so a late queued point never moves it backwards.
+
+## Location logging
+
+Release-build logs reach `adb`, bug reports and testers' screenshots, so location values are
+never logged, in any build.
+
+- **No coordinates**: a `console.*` or `devLog` call in `mobile/app`, `mobile/components` or
+  `mobile/lib` may not reference `lat`, `lng`, `latitude`, `longitude`, `coords` or
+  `location`. The `no-location-in-logs` lint rule (`mobile/eslint/no-location-in-logs.mjs`)
+  fails `pnpm lint` otherwise. Log counts, fix ages or accuracy instead.
+- **Debug-only detail**: per-fix lines (task deliveries, each successful insert, token TTL,
+  watcher and module start-up) go through `devLog` (`mobile/lib/dev-log.ts`), which logs only
+  when `__DEV__` is set. Postgres `details` and `hint` on a failed insert are debug-only too,
+  because they can echo the rejected row.
+- **Kept in release builds**: failures and warnings, queue activity (`point queued`,
+  `snapshot queued`, `queue: N uploaded, …`), `snapshot recorded`, and start/stop lines.

@@ -23,6 +23,10 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
+# Device logs and test-run folders can hold real locations
+*.log
+*logcat*.txt
+test-20*/
 
 # Editor / OS
 .DS_Store

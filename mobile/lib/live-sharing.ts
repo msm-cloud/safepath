@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
 
+import { devLog } from '@/lib/dev-log';
 import { hasStartedBackgroundLocationTask } from '@/lib/location';
 import { maybeRecordHistoryPoint } from '@/lib/location-history';
 import { type ForegroundServiceText, locationService } from '@/lib/location-service';
@@ -149,10 +150,10 @@ async function writeLocationPoint(
   const now = Date.now();
   const age = now - location.timestamp;
 
-  console.log(
+  const accuracyM = location.coords.accuracy;
+  devLog(
     `[live-sharing] writeLocationPoint session=${sessionId} fixAge=${Math.round(age / 1000)}s ` +
-      `coords=${location.coords.latitude.toFixed(5)},${location.coords.longitude.toFixed(5)} ` +
-      `acc=${location.coords.accuracy ?? '?'}m`
+      `acc=${accuracyM === null ? '?' : Math.round(accuracyM)}m`
   );
 
   if (age > MAX_FIX_AGE_MS || age < -MAX_FIX_FUTURE_SKEW_MS) {
@@ -228,13 +229,16 @@ async function sendLiveBatch(batch: LivePoint[]): Promise<UploadOutcome> {
     const outcome = uploadErrorOutcome(error.code);
     console.warn(
       `[live-sharing] INSERT FAILED (${outcome}) after ${Date.now() - insertStartedAt}ms — ` +
-        `rows=${batch.length} code=${error.code || '?'} message=${error.message} ` +
-        `details=${error.details ?? '-'} hint=${error.hint ?? '-'}`
+        `rows=${batch.length} code=${error.code || '?'} message=${error.message}`
+    );
+    // Postgres can echo the rejected row, coordinates included, in details.
+    devLog(
+      `[live-sharing] INSERT FAILED details=${error.details ?? '-'} hint=${error.hint ?? '-'}`
     );
     return outcome;
   }
 
-  console.log(`[live-sharing] INSERT OK rows=${batch.length} in ${Date.now() - insertStartedAt}ms`);
+  devLog(`[live-sharing] INSERT OK rows=${batch.length} in ${Date.now() - insertStartedAt}ms`);
   return 'sent';
 }
 
@@ -301,10 +305,10 @@ async function captureInitialFix(sessionId: string): Promise<void> {
 // module is imported first thing from the custom entry point
 // mobile/index.js, so defineTask runs on every JS launch, headless
 // included. ---
-console.log(`[live-sharing] module loaded — registering task ${LIVE_SHARING_TASK}`);
+devLog(`[live-sharing] module loaded — registering task ${LIVE_SHARING_TASK}`);
 
 TaskManager.defineTask(LIVE_SHARING_TASK, async ({ data, error }) => {
-  console.log(
+  devLog(
     `[live-sharing] TASK FIRED error=${error ? error.message : 'none'} ` +
       `locations=${(data as { locations?: unknown[] } | null)?.locations?.length ?? 0}`
   );
@@ -332,13 +336,13 @@ TaskManager.defineTask(LIVE_SHARING_TASK, async ({ data, error }) => {
   const {
     data: { session },
   } = await supabase.auth.getSession();
-  if (session) {
+  if (!session) {
+    console.warn('[live-sharing] TASK: no auth session — fix will be queued');
+  } else if (__DEV__) {
     const tokenTtlS = session.expires_at
       ? session.expires_at - Math.round(Date.now() / 1000)
       : null;
-    console.log(`[live-sharing] TASK: auth session present (token ttl ${tokenTtlS ?? '?'}s)`);
-  } else {
-    console.warn('[live-sharing] TASK: no auth session — fix will be queued');
+    devLog(`[live-sharing] TASK: auth session present (token ttl ${tokenTtlS ?? '?'}s)`);
   }
 
   // Only the most recent fix matters — guardians see current position, not
@@ -376,11 +380,11 @@ async function startForegroundWatch(): Promise<void> {
     // was resolving. This subscription is already orphaned — drop it
     // instead of installing it, so it can never fire.
     subscription.remove();
-    console.log('[live-sharing] foreground watcher discarded (superseded before it resolved)');
+    devLog('[live-sharing] foreground watcher discarded (superseded before it resolved)');
     return;
   }
   foregroundSubscription = subscription;
-  console.log('[live-sharing] foreground watcher subscribed');
+  devLog('[live-sharing] foreground watcher subscribed');
 }
 
 // Resolves true if the OS task was unregistered.
@@ -429,7 +433,7 @@ async function startBackgroundTask(text: ForegroundServiceText): Promise<void> {
   });
   backgroundText = text;
   const started = await hasStartedBackgroundLocationTask(LIVE_SHARING_TASK);
-  console.log(
+  devLog(
     `[live-sharing] startLocationUpdatesAsync resolved — hasStarted=${started} ` +
       `interval=${PING_INTERVAL_MS}ms deferred=${DEFERRED_UPDATE_MS}ms distance=0`
   );
